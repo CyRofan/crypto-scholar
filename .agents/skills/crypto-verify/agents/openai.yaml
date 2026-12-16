@@ -1,0 +1,4 @@
+interface:
+  display_name: "Crypto Verify"
+  short_description: "独立检查密码学成果的查新、证明、复现和版本证据，报告阻塞项"
+  default_prompt: "使用 $crypto-verify 检查指定研究项目的证据与依赖，只报告结果，不推进研究。"

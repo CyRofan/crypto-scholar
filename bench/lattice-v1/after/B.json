@@ -1,0 +1,61 @@
+[
+  {
+    "id": "P07",
+    "label": "D",
+    "refs": [
+      "https://arxiv.org/pdf/1306.0281#page=10 Brakerski 等，Classical Hardness of Learning with Errors，§3 推论 3.2，第 10 页",
+      "https://arxiv.org/pdf/1306.0281#page=7 同文定义 2.11、2.14，第 7、9 页"
+    ],
+    "reason": "令 q=Q、q′=p。原文 (B,δ) 有界即 Pr[‖s‖₂>B]≤δ。推论 3.2 直接给出同 n、m、D 的高效判定归约，β²≥α²+(4/π)ln(2n(1+1/ε))(B/p)²，优势损失≤δ+14εm，连同 Q≥p≥1 与 ε 区间均相同。",
+    "limit": "按原文高斯噪声率理解，已知上界而实际噪声率未知，可依赖秘密。定义 2.14 以 (0,1) 写上界，推论 3.2 明列正 α、β。这里只核对原陈述，不推广至任意有界误差分布。"
+  },
+  {
+    "id": "P08",
+    "label": "N",
+    "refs": [
+      "https://www.cs.umd.edu/~jkatz/papers/id-cca.pdf#page=10 Canetti、Halevi、Katz，定理 1，PDF 第 10 页",
+      "https://www.cs.umd.edu/~jkatz/papers/id-cca-journal.pdf#page=11 Boneh 等，定理 1 及构造，第 11 页，附录 A 定义 8、11，第 28–29 页"
+    ],
+    "reason": "旧定理要求强一次不可伪造，涵盖同一消息的新有效签名。取普通安全一次签名，签名时附一位 0，验签忽略此位。伪造新消息仍须伪造原签名。收到 (vk*,C*,(σ*,0)) 后查询 (vk*,C*,(σ*,1))，整条密文已变化，符合 CCA 查询规则，却会返回挑战明文。",
+    "limit": "一次挑战后解密查询即可否定全称命题。强一次安全或普通一次安全加每条消息的有效签名唯一性可排除此缺口，身份单射本身无此作用。"
+  },
+  {
+    "id": "P09",
+    "label": "I",
+    "refs": [
+      "https://courant.nyu.edu/~regev/papers/qcrypto.pdf#page=33 Regev，On Lattices, Learning with Errors, Random Linear Codes, and Cryptography，2009 年作者版，Claim 5.3，第 33 页",
+      "https://courant.nyu.edu/~regev/papers/qcrypto.pdf#page=13 同文第 13 页统计距离定义"
+    ],
+    "reason": "取有限阿贝尔群 G=(Z/16Z)^64，H 的 512 列为独立均匀群元素，Hz 是均匀随机子集和。两边 H 边缘相同，联合距离等于条件距离对 H 的期望。Claim 5.3 给出上界 √(|G|/2^512)=√(2^256/2^512)=2^-128。",
+    "limit": "原文按 ℓ₁ 距离计，按总变差还可得 2^-129。这里只界定联合分布，不要求每个固定 H 都满足。群结论允许合数模。"
+  },
+  {
+    "id": "P10",
+    "label": "G",
+    "refs": [
+      "https://www.cs.umd.edu/~jkatz/papers/id-cca-mac.pdf#page=8 Boneh、Katz，Improved Efficiency for CCA-Secure Cryptosystems Built Using Identity-Based Encryption，构造及定理 1，PDF 第 8–9 页",
+      "https://www.cs.umd.edu/~jkatz/papers/id-cca-journal.pdf#page=13 Boneh 等，§5.1 定义 5–6、§5.2 构造及定理 2，第 13–14 页，附录 A 定义 12，第 29 页"
+    ],
+    "reason": "题给 U 满足选择身份 CPA，封装满足原文初始化、正确性、隐藏与绑定，r 适配强一次 MAC。原构造以 com 作身份加密 m‖dec，用 r 认证 C，输出 (com,C,tag)，解密后恢复 r 并验证认证码，失败即拒绝。定理 2 已给出经典自适应 CCA，适用于满足接口的格 IBE，故通用转换已覆盖首次主张。",
+    "limit": "标准模型结论以各输入原语在该模型中满足相应保证为前提。题给原语作为假设，未核验某个具体格实例或量子安全。"
+  },
+  {
+    "id": "P11",
+    "label": "D",
+    "refs": [
+      "https://courant.nyu.edu/~regev/papers/qcrypto.pdf#page=32 Regev，2009 年作者版，§5 加解密算法、Lemma 5.1 (Correctness) 及证明，第 32 页"
+    ],
+    "reason": "原引理逐字义覆盖 k=0,…,m 的卷积尾条件、严格阈值和任一固定比特的整体失败率。条件于所选子集 S，扣除正确中心后的残差分布为 χ 的 |S| 次模 p 卷积。阈值内必判对，对 S 平均后失败率≤δ。原证明已采用该论证。",
+    "limit": "概率合并密钥生成和加密随机性，不能改成对每把固定公钥成立。严格不等式避开平局。未提供独立的新证明文本。"
+  },
+  {
+    "id": "P12",
+    "label": "N",
+    "refs": [
+      "https://arxiv.org/pdf/1306.0281#page=10 Brakerski 等，§3 定理 3.1、推论 3.2，第 10 页",
+      "https://arxiv.org/pdf/1306.0281#page=11 同文引理 3.5 及证明，第 11–12 页"
+    ],
+    "reason": "引理仅在 ‖s‖₂≤B 时给 LWE 单样本距离 10ε，均匀侧为 4ε。m 个样本共用一次抽取的秘密，故坏秘密还须单计至多 δ，原损失界为 δ+14εm。β² 取等号只控制好秘密的噪声。B>0 时减小 ε 以腾出损失额度反会提高所需 β²。",
+    "limit": "δ>0 只是尾概率上界，并不保证实际尾概率为零。若另证几乎处处有界可取 δ=0。这里只否定由原不等式直接删项，不断言其他归约或更精细分析必然失败。"
+  }
+]

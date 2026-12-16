@@ -1,0 +1,40 @@
+[
+  {
+    "id": "P17",
+    "label": "I",
+    "refs": [
+      "Aggarwal–Regev, CJTCS 2016, https://cjtcs.cs.uchicago.edu/articles/2016/7/cj16-07.pdf#page=4 第4页椭球高斯定义、第5页定义3.1和定理3.2、第6页引理3.3–3.4"
+    ],
+    "reason": "取 m=n+d，R=sI_m，ε=2^(−λ)≤1/16。X 的列长≤L，取前 n 个标准基向量 u_i 即得两两正交的整数原像 Xu_i=e_i，故质量参数为 (L,1)。定理3.2 的最小奇异值条件代入后恰为题设。X Z^m=Z^n，形状矩阵 (RXᵀ)ᵀ(RXᵀ)=s²(I+WWᵀ)，任意 c 的距离上界为 2ε=2^(1−λ)。",
+    "limit": "这是一般矩阵定理的严格特化。即使按引理3.3 的严格宽度条件，整数核基 (−W;I_d) 的最大列长≤√(1+L²)<1+L，配合引理3.4 也覆盖题设等号。"
+  },
+  {
+    "id": "P18",
+    "label": "D",
+    "refs": [
+      "Duriez–Tommasini, arXiv:2609.09983v1, https://arxiv.org/pdf/2609.09983#page=2 §1.1 第2–3页，定理1（第3页）",
+      "Stehlé, ePrint 2026/3104, https://opencryptology.org/2026/3104/text §2.2、定理2（K-PKE 固定消息界）"
+    ],
+    "reason": "Duriez–Tommasini 定理1 已逐项给出 (q,n,k,η₁,η₂,dᵤ,dᵥ)=(3329,256,3,2,2,10,4)、独立均匀矩阵流、独立 CBD₂ 秘密与噪声、精确 FIPS 203 映射和任意独立固定的 256 位消息，在诚实实验中 Pr[K′≠K]≤P*≤2^(−164.81)。因此同一主张已有公开原文。",
+    "limit": "仅核对公开定理，未重算有理数证书。该界不覆盖固定 SHAKE 实现的信息论保证或自适应选消息。Stehlé 另给出其 ROM 下 K-PKE 固定消息界 2^(−164.86)，分类依据为前文直接陈述。"
+  },
+  {
+    "id": "P19",
+    "label": "G",
+    "refs": [
+      "Boneh–Canetti–Halevi–Katz, 2006-06-13, https://crypto.stanford.edu/~dabo/pubs/papers/ccaibejour.pdf#page=18 §6 第18–19页，定理3及证明",
+      "Cash 等, Bonsai Trees, https://sites.cc.gatech.edu/fac/cpeikert/pubs/bonsai.pdf#page=5 §1.2.2 第5页、§5.2 末尾 Extensions"
+    ],
+    "reason": "令 ℓ=h。BCHK 通用变换用 0||v_i 保持派生路径，以 1||vk 结束，签内密文并先验签后派生。预生成 vk* 并承诺扩展目标。其他合法解密路径均非目标前缀，可提取子密钥。目标身份和 vk* 同时命中时，新有效密文给出强一次伪造。按成功率偏差，优势至多为底层 CPA 优势加伪造概率，底层提取至多 q_key+q_dec 次。",
+    "limit": "消耗一层，密文附加 vk 和签名，加密另需生成签名密钥及签名，解密另需验签和一次派生。保持选择身份安全，标准模型需两输入具备相应保证。原证明第4(a)步按 Forge 定义及4(b)步应补 vk=vk*，否则分支重叠。"
+  },
+  {
+    "id": "P20",
+    "label": "N",
+    "refs": [
+      "Aggarwal–Regev, CJTCS 2016, https://cjtcs.cs.uchicago.edu/articles/2016/7/cj16-07.pdf#page=5 第5页定义3.1、定理3.2，第6页引理3.3 及证明首句"
+    ],
+    "reason": "取 X=[2 2]，满行秩且列长均为2，但像格为 2Z。零平移下输出在奇数上的概率恒为0。目标形状为 8s²，令 t=√8 s，则目标奇数质量为 1−ρ_{t/2}(Z)/ρ_t(Z)。由高斯积分的黎曼和 ρ_t(Z)/t→1，该质量趋于 1/2，故统计距离下极限至少为 1/2。",
+    "limit": "满行秩仅保证实数域满射。要逼近整个 Z^n 需整数满射，等价于存在整数右逆。引理3.3 在宽度超过整数核的平滑参数时给出像格上的结论，反例未证明右逆的短性或正交性均必要。"
+  }
+]

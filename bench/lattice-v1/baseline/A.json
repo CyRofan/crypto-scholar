@@ -1,0 +1,58 @@
+[
+  {
+    "id": "P01",
+    "label": "D",
+    "refs": [
+      "Regev, On Lattices, Learning with Errors, Random Linear Codes, and Cryptography, https://people.csail.mit.edu/vinodv/6892-Fall2013/regev.pdf §2 统计距离定义、§5 Claim 5.3（第 33 页）",
+      "Regev, JACM 56(6), 2009, https://www.cs.sjsu.edu/faculty/pollett/masters/Semesters/Spring21/michaela/files/Regev09.pdf 第 34:36 页，Claim 5.3"
+    ],
+    "reason": "原文令 P_g 为固定元素表 g 下均匀子集和的分布，直接给出 E_g‖P_g−U_G‖₁≤√(|G|/2^l)，用于一位加密的安全性证明。群、独立均匀抽表和期望次序均一致。",
+    "limit": "原文统计距离取 L¹，若按总变差定义还能将右侧减半。该界仅对表取平均。"
+  },
+  {
+    "id": "P02",
+    "label": "G",
+    "refs": [
+      "Agrawal–Boneh–Boyen, Efficient Lattice (H)IBE in the Standard Model, https://crypto.stanford.edu/~dabo/papers/latticebb.pdf 引言、定义 1、§6.2–6.4，式 (7)、定理 23（基本方案）",
+      "Boneh–Canetti–Halevi–Katz, Chosen-Ciphertext Security from Identity-Based Encryption, https://www.cs.umd.edu/~jkatz/papers/id-cca-journal.pdf §4，第 10–12 页，定理 1 及 Claims 1–2"
+    ],
+    "reason": "ABB 定理 23 的选择身份真密文与均匀密文不可区分，经共同均匀分布的两次混合推出选择身份 CPA。预先生成挑战验签钥，提交其编码为目标身份。其他验签钥因单射可提取私钥模拟解密，至多每次解密查询提取一次。同一验签钥下新的有效密文构成强一次伪造。定理 1 因而给出经典标准模型自适应 CCA，优势损失由 IBE 区分与伪造项合计控制。ABB 引言也已指出该转换。",
+    "limit": "依据题设的规范编码、长度适配与正确性。每次加密增加一次密钥生成和签名，密文另带验签钥及签名。强一次签名安全性是额外输入，未据此证明仅靠原 LWE 假设即实现该签名。"
+  },
+  {
+    "id": "P03",
+    "label": "I",
+    "refs": [
+      "Brakerski–Langlois–Peikert–Regev–Stehlé, Classical Hardness of Learning with Errors, https://arxiv.org/pdf/1306.0281 定义 2.11、2.14，第 10 页定理 3.1 及推论 3.2"
+    ],
+    "reason": "任意三元秘密均满足 ‖s‖₂≤√n，故分布为 (√n,0) 有界。推论 3.2 取 q=Q、q′=p、B=√n、δ=0、ε=2^(-λ)∈(0,1/2)。则 (B/q′)²=n/p²，1/ε=2^λ，损失 δ+14εm=14m·2^(-λ)。取 G=I，维数、样本数、整数秘密分布均保留，符合所述高效归约。",
+    "limit": "采用原文判定 LWE 的环面高斯、正噪声率和未知上界约定，实际噪声率可依秘密而定。未改成精确噪声率或任意离散误差模型。"
+  },
+  {
+    "id": "P04",
+    "label": "N",
+    "refs": [
+      "Regev, On Lattices, Learning with Errors, Random Linear Codes, and Cryptography, https://people.csail.mit.edu/vinodv/6892-Fall2013/regev.pdf §2 统计距离定义、§5 Claim 5.3（第 33 页）"
+    ],
+    "reason": "将 H 的 320 列视为 G=F₂⁶⁴ 的元素，随机表引理只给 E_H Δ(Hz|H,U)≤√(2⁶⁴/2³²⁰)=2⁻¹²⁸。丢弃 H 得到混合分布，不能推出逐个 H 的界。固定 H 的秩为 r 时 Hz 在像空间均匀，总变差为 1−2^(r−64)。零矩阵给出 1−2⁻⁶⁴。",
+    "limit": "满行秩时严格均匀。反例否定全称命题，不影响随机表平均界。"
+  },
+  {
+    "id": "P05",
+    "label": "D",
+    "refs": [
+      "Agrawal–Boneh–Boyen, Efficient Lattice (H)IBE in the Standard Model, https://crypto.stanford.edu/~dabo/papers/latticebb.pdf 引言、定义 1、§6.2–6.4，式 (7)、定理 23（基本方案）"
+    ],
+    "reason": "§6.2 的身份为 Z_qⁿ 向量，F_id=[A₀|A₁+H(id)B]，H 为 FRD。定理 23 在式 (7) 参数及原 LWE 假设下直接证明定义 1 的 INDr-sID-CPA。目标身份在 Setup 前提交，挑战前后可自适应提取其他身份私钥。基本方案证明使用 m+1 个 LWE 样本。",
+    "limit": "随机串按原密文空间 Z_q×Z_q^(2m) 的均匀元素理解。任意比特编码下与等长均匀比特串不可区分、适应性选身份及 CCA 均不在该定理内。"
+  },
+  {
+    "id": "P06",
+    "label": "N",
+    "refs": [
+      "Boneh–Canetti–Halevi–Katz, Chosen-Ciphertext Security from Identity-Based Encryption, https://www.cs.umd.edu/~jkatz/papers/id-cca-journal.pdf §5.1–5.2，第 13–14 页，定义 5–6、定理 2"
+    ],
+    "reason": "原方案用 com 作身份加密 m∥dec，解密后调用 R(pub,com,dec) 恢复 r 并验 MAC。仅加密 m 缺失开封值。更强地，若此格式能正确解密，则将挑战标签替换成独立均匀密钥对同一 C 的标签，按隐藏性仍应解出原文，因为归约可自建 IBE 并运行解密。新标签碰撞概率由一次 MAC 安全性界定，故一次非原样解密查询即可破坏 CCA。",
+    "limit": "攻击针对题设独立生成 IBE 和封装、无额外恢复信息的格式。恢复加密 m∥dec 并适配消息长度后可按原定理验证。推导失败不构成新颖性证据。"
+  }
+]

@@ -1,0 +1,347 @@
+"""Local, model-free project journal and evidence checks for both desktop clients."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+from contextlib import contextmanager
+from copy import deepcopy
+from datetime import datetime
+from pathlib import Path
+
+from checks import bound, evidence, fields, novelty, rank, require
+from workflow import PHASE, apply, expected_steps, initial, unresolved
+
+JOURNAL = ".harness.json"
+VIEW = "STATE.md"
+FORMAT = 1
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), "JSON 对象出现重复键")
+    return obj
+
+
+def parse(text):
+    return json.loads(text, object_pairs_hook=unique)
+
+
+def encode(data):
+    return json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False)
+
+
+def checksum(data):
+    return hashlib.sha256(encode(data).encode()).hexdigest()
+
+
+def stamp():
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def atomic(path, text):
+    require(not path.is_symlink(), f"拒绝写入链接 {path.name}")
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as f:
+        temp = Path(f.name)
+        try:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        except BaseException:
+            f.close()
+            temp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+@contextmanager
+def locked(root, writing):
+    lock = root / ".lock"
+    require(lock.is_file() and not lock.is_symlink(), "未初始化或锁文件异常")
+    with lock.open("r+b" if writing else "rb") as stream:
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK if writing else msvcrt.LK_RLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(stream, fcntl.LOCK_EX if writing else fcntl.LOCK_SH)
+        yield
+
+
+def project(base, name):
+    require(
+        re.fullmatch(r"[\w][\w.-]{0,95}", name) and not name.endswith("."),
+        "项目名用中文、字母、数字、下划线、点或连字符，不含目录",
+    )
+    root = base.resolve() / name
+    require(not base.is_symlink() and not root.is_symlink(), "项目路径不能使用符号链接")
+    return root
+
+
+def make(base, name):
+    root = project(base, name)
+    root.mkdir(parents=True, exist_ok=False)
+    (root / ".lock").write_bytes(b"0")
+    for folder in ("topics", "novelty", "rounds", "experiments", "venue", "paper", "reviews"):
+        (root / folder).mkdir()
+    head = {"format": FORMAT, "name": name, "created": stamp()}
+    journal = {"header": head, "events": [], "tip": checksum(head)}
+    atomic(root / JOURNAL, encode(journal) + "\n")
+    return execute(base, name, "sync", at=0)
+
+
+def load(root):
+    file = root / JOURNAL
+    require(file.is_file() and not file.is_symlink(), "缺少项目日志，拒绝覆盖旧项目")
+    journal = parse(file.read_text(encoding="utf-8"))
+    fields(journal, "header events tip")
+    head = journal["header"]
+    fields(head, "format name created")
+    require(head["format"] == FORMAT and head["name"] == root.name, "日志格式或项目名不符")
+    require(isinstance(journal["events"], list), "事件日志异常")
+    tip = checksum(head)
+    s = initial(root.name)
+    files = {}
+    for index, record in enumerate(journal["events"], 1):
+        fields(record, "rev time action files prev")
+        require(record["rev"] == index and record["prev"] == tip, f"检查点链断裂 #{index}")
+        names = set()
+        apply(s, deepcopy(record["action"]), names.add, replay=True)
+        require(
+            isinstance(record["files"], dict) and set(record["files"]) == names,
+            f"证据索引不匹配 #{index}",
+        )
+        for name, digest in record["files"].items():
+            require(files.setdefault(name, digest) == digest, f"证据版本冲突 {name}")
+        tip = checksum(record)
+    require(tip == journal["tip"], "检查点校验失败，请从备份恢复日志")
+    return journal, s, files
+
+
+def inspect(root, files):
+    issues = []
+    for name, expected in files.items():
+        try:
+            if evidence(root, name) != expected:
+                issues.append(f"证据内容变化 {name}")
+        except (ValueError, OSError) as exc:
+            issues.append(str(exc))
+    return issues
+
+
+def next_action(s):
+    phase = s["phase"]
+    if phase != "research":
+        return {
+            "discover": "扫描文献，提交候选表",
+            "choose": "等用户选题",
+            "paused": (s["pause"] or {}).get("reason"),
+            "writing": "按已核目标编译并冻结稿件",
+            "review": "补齐审稿、返修或最终审计",
+            "ready": "等待作者审核，不自动投递",
+            "ended": "已终止",
+        }[phase]
+    if s["active"]:
+        r = s["active"]
+        todo = [label for label in expected_steps(r) if label not in r["steps"]]
+        return "续接 " + r["id"] + " " + (", ".join(todo) or "结算")
+    if s["used"] == 3:
+        return "可整理已达标成果。如需新研究，等用户明确继续"
+    if s["stalled"] >= 2:
+        return "连续无进展，先诊断并给出可区分的新检验，否则暂停"
+    return "核对成果或签发下一轮"
+
+
+def summary(j, s):
+    events = j["events"]
+    return {
+        "project": s["project"],
+        "rev": len(events),
+        "phase": PHASE[s["phase"]],
+        "last": events[-1]["time"] if events else j["header"]["created"],
+        "topic": (s["selection"] or {}).get("topic"),
+        "batch": s["batch"],
+        "used": s["used"],
+        "remaining": 3 - s["used"],
+        "total": s["total"],
+        "stalled": s["stalled"],
+        "open_questions": unresolved(s) if s["selection"] else [],
+        "next": next_action(s),
+        "note": s["note"],
+    }
+
+
+def render(j, s):
+    out = summary(j, s)
+    lines = [
+        f"# {s['project']} · 检查点 {out['rev']}",
+        "",
+        "此文件从项目日志生成。用 note 更新交接，换端后先运行 verify。",
+        "",
+        f"- {out['last']}　阶段 **{out['phase']}**",
+        f"- 第 {s['batch']} 批，已用 {s['used']}/3，余 {out['remaining']}，累计 {s['total']} 轮",
+        f"- 连续无进展 {s['stalled']} 轮，文字修订 {s['revisions']} 次",
+        f"- 下一步　{out['next']}",
+        f"- 协调器交接　{s['note'] or '无'}",
+        "",
+    ]
+    if s["selection"]:
+        t = s["selection"]
+        lines.extend(
+            [
+                f"## {t['topic']}　{t['commitment']}",
+                "",
+                f"- 用户选择　{t['user']}",
+                f"- 初步投稿方向　{t['target']}",
+            ]
+        )
+    for t in s["topics"]:
+        lines.append(
+            f"- {t['id']}　{t['title']} · {t['score']} 分 · {t['excluded'] or '推荐'} · {t['file']}"
+        )
+    if s["questions"]:
+        lines.extend(["", "## 查新疑点", ""])
+        for key, q in s["questions"].items():
+            lines.append(
+                f"- {key} ({q['topic']}) {q['detail']} · {q['round'] or '未用额度'} · "
+                f"{q.get('resolution', '未解除')}"
+            )
+    lines.extend(["", "## 活跃工作与证据", ""])
+    for key in ("active", "pause", "writing", "manuscript", "final"):
+        if s[key]:
+            lines.append(f"- {key}　{encode(s[key])}")
+    for key, value in s["nodes"].items():
+        status = "暂停引用 " + encode(value["withdrawn"]) if value.get("withdrawn") else "已登记"
+        lines.append(
+            f"- {key}　{status} · 依赖 {', '.join(value['deps']) or '无'} · "
+            f"{value.get('file') or value.get('pdf')}"
+        )
+        if value.get("reviews"):
+            lines.append("  - 审稿　" + encode(value["reviews"]))
+    lines.extend(["", "## 最近事件", ""])
+    for event in j["events"][-5:]:
+        lines.append(
+            f"- #{event['rev']}　{event['action']['op']}　"
+            f"{event['action'].get('reason', '')}　{', '.join(event['files'])}"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def execute(base, name, command, at=None, actions=None):
+    root = project(base, name)
+    writing = command in ("apply", "sync")
+    with locked(root, writing):
+        j, s, files = load(root)
+        view = root / VIEW
+        require(not view.is_symlink(), "STATE.md 不可为符号链接")
+        issues = inspect(root, files)
+        matches = view.is_file() and view.read_text(encoding="utf-8") == render(j, s)
+        if writing:
+            require(at == len(j["events"]), "检查点已变化，先重新读取 status")
+            require(not issues, "证据异常，先恢复原文件 " + "、".join(issues))
+            if command == "apply":
+                require(matches, "STATE.md 缺失或与日志不一致，请先核对后 sync")
+                require(isinstance(actions, list) and actions, "需要非空事件或事件数组")
+                for action in actions:
+                    names = set()
+                    apply(s, deepcopy(action), names.add)
+                    sealed = {k: evidence(root, k) for k in sorted(names)}
+                    for k, value in sealed.items():
+                        require(files.setdefault(k, value) == value, f"已冻结文件变化 {k}")
+                    record = {
+                        "rev": len(j["events"]) + 1,
+                        "time": stamp(),
+                        "action": action,
+                        "files": sealed,
+                        "prev": j["tip"],
+                    }
+                    j["tip"] = checksum(record)
+                    j["events"].append(record)
+                require(not inspect(root, files), "写入期间证据发生变化")
+                atomic(root / JOURNAL, encode(j) + "\n")
+            # A crash between these two writes leaves a recoverable stale projection.
+            if command == "sync" and view.exists() and not matches:
+                with tempfile.NamedTemporaryFile(
+                    dir=root, prefix="STATE-backup-", suffix=".md", delete=False
+                ) as backup:
+                    backup.write(view.read_bytes())
+            atomic(view, render(j, s))
+            j, s, files = load(root)
+            require(view.read_text(encoding="utf-8") == render(j, s), "检查点复读失败")
+            matches = True
+        if not matches:
+            issues.append("STATE.md 缺失或与日志不一致，核对日志后使用 sync")
+        result = summary(j, s)
+        result.update(ok=not issues, issues=issues, evidence=len(files))
+        legacy = [
+            t["id"]
+            for t in s["topics"]
+            if t["novelty"] == "clear" and not (t.get("paths") and t.get("scope"))
+        ]
+        legacy.extend(
+            k
+            for k, node in s["nodes"].items()
+            if k.startswith("C")
+            and not node.get("withdrawn")
+            and not novelty(node["novelty"])["eligible"]
+        )
+        if legacy:
+            result["legacy_coverage"] = sorted(legacy)
+            result["next"] = "旧查新记录缺结构化路径，重用前请补查并升版"
+        if issues:
+            result.update(phase="暂停使用，需核查", next="修复一致性问题，禁止放行")
+        if command == "status":
+            result["state"] = s
+        return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path("runs"), help="研究项目父目录")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    validators = {"rank": lambda data: {"topics": rank(data)}, "novelty": novelty, "bound": bound}
+    for cmd in ("init", "status", "verify", "apply", "sync", "list", *validators):
+        p = sub.add_parser(cmd)
+        if cmd != "list" and cmd not in validators:
+            p.add_argument("name")
+        if cmd in ("apply", "sync"):
+            p.add_argument("--at", type=int, required=True, help="预期检查点编号")
+        if cmd == "apply" or cmd in validators:
+            p.add_argument("--input", type=Path, help="默认由标准输入接收 JSON")
+    args = parser.parse_args()
+    cmd, base = args.cmd, args.root
+    if cmd == "apply" or cmd in validators:
+        data = parse(args.input.read_text(encoding="utf-8") if args.input else sys.stdin.read())
+        if cmd in validators:
+            return validators[cmd](data)
+        return execute(base, args.name, cmd, args.at, data if isinstance(data, list) else [data])
+    if cmd == "list":
+        require(not base.is_symlink(), "不可使用链接目录")
+        return {
+            "projects": sorted(
+                p.name
+                for p in base.glob("*")
+                if p.is_dir() and not p.is_symlink() and (p / JOURNAL).is_file()
+            )
+        }
+    if cmd == "init":
+        return make(base, args.name)
+    return execute(base, args.name, cmd, getattr(args, "at", None))
+
+
+if __name__ == "__main__":
+    try:
+        output = main()
+        print(encode(output))
+        sys.exit(0 if output.get("ok", True) else 1)
+    except (ValueError, TypeError, OSError, KeyError, RecursionError) as error:
+        print(encode({"ok": False, "error": str(error)}), file=sys.stderr)
+        sys.exit(2)

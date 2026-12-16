@@ -1,0 +1,57 @@
+[
+  {
+    "id": "P01",
+    "label": "D",
+    "refs": [
+      "https://www.cs.sjsu.edu/~pollett/masters/Semesters/Spring21/michaela/files/Regev09.pdf#page=36 Regev, JACM 2009, Claim 5.3 及证明, pp. 34:36–34:37"
+    ],
+    "reason": "原命题已对任意有限交换群、均匀独立的 l 个表项给出完全相同的期望界。固定表 g 后以均匀位向量 b 定义 P_g=Law(Σbᵢgᵢ)，再对 g 取期望，E_g‖P_g−U_G‖₁≤√(|G|/2ˡ)。原文引理 5.4 的一位加密安全证明也用了它。",
+    "limit": "采用半 ℓ₁ 的总变差定义时同一证明还可把上界减半。结论只对表取平均。"
+  },
+  {
+    "id": "P02",
+    "label": "G",
+    "refs": [
+      "https://theory.stanford.edu/~dabo/papers/latticebb.pdf#page=16 Agrawal–Boneh–Boyen 完整版, §2.1 定义 1 (pp. 3–4), §6.2–6.4 式 (7) 及定理 23 (pp. 14–16)",
+      "https://www.cs.umd.edu/~jkatz/papers/id-cca-journal.pdf#page=11 Boneh–Canetti–Halevi–Katz, 2006-06-07 稿, §4 定理 1、Claim 1–2 及证明, pp. 10–12"
+    ],
+    "reason": "ABB 的原参数和 LWE 给出 IND-r-sID-CPA。用同一均匀挑战作中间分布，两个消息的区分优势至多为两次真实与随机优势之和。按定理 1 预生成 vk* 并在 Setup 前承诺其编码，输出 (vk,C,σ)。单射保证异钥有效请求可提取，至多每次解密查询提取一次。同钥有效新对构成强一次伪造，规范编码排除异码重放。以猜中概率偏差计，CCA 优势至多为选择身份 CPA 优势加伪造概率的一半。",
+    "limit": "依赖题设的域适配、正确性及标准模型强一次签名，新增验签钥和签名开销。得到经典自适应 CCA 的 PKE，不提升底层 IBE 的身份选择能力。"
+  },
+  {
+    "id": "P03",
+    "label": "I",
+    "refs": [
+      "https://arxiv.org/pdf/1306.0281#page=10 Brakerski 等, Classical Hardness of Learning with Errors, 定义 2.11、2.14, §3 推论 3.2 (p. 10)、引理 3.5 (p. 11)"
+    ],
+    "reason": "支持集内每个秘密满足 ‖s‖₂²≤n，故分布为 (√n,0)-有界。令 q=Q、q′=p、B=√n、δ=0、ε=2^(-λ)∈(0,1/2)，则 (B/q′)²=n/p²，1/ε=2^λ。推论 3.2 的噪声条件正好化为题式，损失 δ+14εm=14m·2^(-λ)，维度、样本数和秘密分布均保持。",
+    "limit": "沿用原文环面判定 LWE 和正高斯参数，未知噪声率可依赖秘密。引理 3.5 的误差分别为每样本 4ε 和 10ε，不能把结论直接换成已知固定噪声率。"
+  },
+  {
+    "id": "P04",
+    "label": "N",
+    "refs": [
+      "https://www.cs.sjsu.edu/~pollett/masters/Semesters/Spring21/michaela/files/Regev09.pdf#page=36 Regev, JACM 2009, Claim 5.3 及证明, pp. 34:36–34:37"
+    ],
+    "reason": "取 G=F₂⁶⁴，表为 H 的 320 列，均匀抽 H 时可得 E_H Δ(Hz|H,U)≤√(2⁶⁴/2³²⁰)=2⁻¹²⁸。丢掉 H 只得到混合分布。固定 H 的秩若为 r，Hz 均匀于大小 2ʳ 的像空间，总变差为 1−2^(r−64)。零矩阵给出 1−2⁻⁶⁴，直接反驳全称断言。",
+    "limit": "满行秩时距离为零。平均界不能逐个固定，所述反例只针对题设全称命题。"
+  },
+  {
+    "id": "P05",
+    "label": "D",
+    "refs": [
+      "https://theory.stanford.edu/~dabo/papers/latticebb.pdf#page=16 Agrawal–Boneh–Boyen 完整版, §2.1 定义 1 (pp. 3–4), §6.2–6.4 式 (7) 及定理 23 (pp. 14–16)"
+    ],
+    "reason": "原基本方案以向量 id∈ℤ_qⁿ 和满秩差编码 H 构造完全相同的 F_id。定义 1 在 Setup 前选 id*，前后两阶段均可自适应提取其他身份私钥，挑战为所选消息的加密或密文空间内的均匀元素。定理 23 在式 (7) 参数和原 LWE 假设下直接陈述这一性质。",
+    "limit": "随机串按原密文空间 ℤ_q×ℤ_q^(2m) 均匀采样。任意二进制编码上的均匀比特串或自适应选择目标身份需另证。"
+  },
+  {
+    "id": "P06",
+    "label": "N",
+    "refs": [
+      "https://www.cs.umd.edu/~jkatz/papers/id-cca-journal.pdf#page=14 Boneh–Canetti–Halevi–Katz, 2006-06-07 稿, §5.1 定义 5–6 (p. 13)、§5.2 构造及定理 2 (p. 14)"
+    ],
+    "reason": "定理 2 加密 m∥dec。接收方先解密取出 dec，再用 R(pub,com,dec) 恢复 r 并验 MAC。只加密 m 会切断这一步，绑定性不提供开封算法。若直接忽略标签，保留挑战 com、C 而更换标签即可通过一次合法解密查询取得挑战明文。",
+    "limit": "题设没有给出其他验签或恢复机制。失效的是删去 dec 后的直接套用，恢复原构造还需容纳 m∥dec 的消息空间。"
+  }
+]
