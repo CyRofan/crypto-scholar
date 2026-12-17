@@ -1,4 +1,4 @@
-# 05　多代理研究与验证协议
+# 多代理研究与验证协议
 
 ## 任务与隔离
 
@@ -59,4 +59,4 @@
 
 在 `L.component` 登记 `kind`、`scope`、`locator` 和 `error`。联合主张的 `C.components` 引用至少两个已审 L 或 X，须列为直接依赖。用 `repair-scope` 和一个或多个 `--id` 预览影响范围，再决定撤回与重验顺序。
 
-`pack` 返回规范摘要、`suggested_task_id` 与尝试号。回执可报告整数 `seconds`、`tokens`、`cached_tokens`、`reasoning_tokens`。用 `metrics` 区分实际回执、已派发次数、计划输入字节和按摘要统计的重复字节。未登记用量保持未知，模拟结果见[复算方法](../benchmarks/context-cost-v1/README.md)。
+`pack` 返回规范摘要、`suggested_task_id` 与尝试号。回执可报告整数 `seconds`、`tokens`、`cached_tokens`、`reasoning_tokens`。用 `metrics` 区分实际回执、已派发次数、计划输入字节和按摘要统计的重复字节。未登记用量保持未知。

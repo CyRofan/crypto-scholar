@@ -157,7 +157,7 @@ def load(root):
     for index, record in enumerate(journal["events"], 1):
         fields(record, "rev time action files prev", "contract")
         version = record.get("contract", 1)
-        require(type(version) is int and version in (1, 2, 3, 4), "未知契约")
+        require(type(version) is int and version in (1, 2, 3, 4), "无法识别研究日志版本")
         require(record["rev"] == index and record["prev"] == tip, f"检查点链断裂 #{index}")
         names = set()
         apply(

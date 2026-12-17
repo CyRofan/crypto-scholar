@@ -2493,7 +2493,7 @@ def build_plan(s, now=None):
     ):
         plan.update(
             stage="retarget",
-            reason="旧外投政策须按新契约补录",
+            reason="请重新核对投稿要求并补齐目标档案",
             tasks=[dict(role="coordinator", next_event="retarget")],
         )
     if (

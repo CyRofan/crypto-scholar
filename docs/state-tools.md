@@ -1,4 +1,4 @@
-# 10　状态与验证工具
+# 状态与验证工具
 
 两个 Skill 共用这套本地工具。日常使用可直接在[宿主 Agent](agent-setup.md)中下达任务。本文供协调器和维护者在仓库根目录操作，命令示例使用 POSIX shell。
 
@@ -18,7 +18,7 @@ python3 -B tools/harness.py formal --project demo --file proofs/thm.lean
 
 新建时才运行 `python3 -B tools/harness.py init demo`。成功时 `phase` 为“发现”，`rev=0`。已有目录不会被覆盖。
 
-- 项目名只传 `demo`，对应 `runs/demo/`。首字符用字母、数字或下划线，可含中文、点和连字符，最长 96 个字符，末尾不能是点。指定其他父目录时把 `--root 父目录` 放在子命令之前，每次保持一致。计划中的 `pack_cmd` 和审计命令按默认目录生成，使用自定义父目录时执行前也要补上 `--root`。旧的纯 Markdown 项目需先核对原始证据，不能直接当作已登记项目。
+- 以 `demo` 为例，项目目录默认为 `runs/demo/`。首字符用字母、数字或下划线，可含中文、点和连字符，最长 96 个字符，末尾不能是点。指定其他父目录时把 `--root 父目录` 放在子命令之前，每次保持一致。计划中的 `pack_cmd` 和审计命令按默认目录生成，使用自定义父目录时执行前也要补上 `--root`。旧的纯 Markdown 项目需先核对原始证据，不能直接当作已登记项目。
 - 连续推进时给原 `apply` 命令追加 `--plan`，成功后仅返回同一写锁内的下一步计划与 `evidence` 数量，省去一次独立查询。旧查新记录缺项时返回含 `legacy_coverage` 的原回执，写入已完成，先核查再继续。保持恢复、结束及异常时的独立检查。
 - `verify` 只读重放日志，检查事件、依赖、文件 SHA-256 与 STATE 视图。`ok=true` 表示记录一致。`status` 还返回完整状态。`plan` 返回机器可读的下一步确定性调度计划（含 `stage`、`autonomous_continue`、`human_input_required`、`parallelizable` 和具体 `pack` 命令），供全自动闭环连续推进。
 - 状态输出可能含交接备注、评审、提议和材料路径。协调器留存完整输出，盲审只交付对应的 `pack` 包。用 `python3 -B tools/harness.py pack --help` 查询角色和参数。四个 `--referee-role` 取值为 `correctness`、`novelty`、`fit`、`writing`。隔离和任务重试见[轮次协议](research-rounds.md)。
@@ -55,11 +55,12 @@ python3 -B tools/harness.py apply demo --at 0 --plan --reference references/pape
 - 路径相对于当前工作目录。附件若不在工作区，先将用户允许使用的原件保存到 `references/` 下单独的子目录，显式指定文件。仅能看到文本时可保存准确标注范围的文本摘录，不能冒充原件。不可访问时说明缺失，不伪造导入。
 - 每个目录只读取第一层普通文件。支持快照格式 `.pdf .docx .tex .bib .md .txt .html .htm .epub .rtf`。隐藏文件、链接、子目录、不支持的扩展名等列入 `skipped`。显式导入时，指定项不可用、目录没有可登记文献或证据校验失败时不提交。工具校验文件和摘要，正文解析、OCR 与题录追踪由宿主完成。
 - 按 SHA-256 复用有效 S 来源，只有撤回记录的相同内容不会自动重新登记，新文献复制到项目 `sources/`，逐份登记 S 后写入 `scope.references`。登记回执的 `references` 是来源编号，`skipped` 仅涵盖本次显式导入。示例中若两份文件内容不同且均为新来源，两个 S 事件与一个 `scope` 事件使 rev 从 0 变为 3。导入在项目内用硬链接发布已校验的临时副本，文件系统需支持硬链接。恢复时无需外部原件。修改外部原件不会同步更新快照，重新登记变更内容会使用新来源编号。若仅引用已登记来源，可在 `scope` 中直接给出非空的 `references` 编号数组，不能与参数同时使用。
-- 选题、摘要、研究、单稿验证、反例、横向及查新任务包提供有效来源编号到路径的映射，撤回项单列 `withdrawn_references`。遇到失效基线时应检查依赖并重新评估。仓库根目录的 `references/` 和 `runs/` 已加入 Git 忽略规则。自定义目录（包括示例中的 `attachments/`）和 `scope.json` 未自动忽略，勿提交私人文献或未公开研究要求。
+- 选题和查新包只提供符合条件的公开来源。单稿、反例和横向复核包通过 `context.dependency_files` 提供草稿声明的依赖，必要前提已撤回时拒绝派发。详见[任务与隔离](research-rounds.md#任务与隔离)。
+- 仓库根目录的 `references/` 和 `runs/` 已加入 Git 忽略规则。自定义目录（包括示例中的 `attachments/`）和 `scope.json` 未自动忽略，勿提交私人文献或未公开研究要求。
 
-## 选题、全自动签发与结算
+## 选题、签发与结算
 
-下面以新建的 demo 为例，展示从登记研究方向 `scope`、登记来源、候选表、用户选定全自动模式、拆解子目标、独立路线简报到审计的事件顺序。先创建实际证据文件，不能用示例占位内容充当审查或授权。每个 JSONL 代码块中，一行代表一个事件，逐条交给 `apply` 并使用最新 rev。`--input` 接受单个 JSON 对象或数组，不直接接受多行 JSONL。
+下面以新建的 demo 为例，展示从登记研究方向 `scope`、登记来源、候选表、用户选题、主控指定运行模式、拆解子目标、独立路线简报到审计的事件顺序。先创建实际证据文件，不能用示例占位内容充当审查或授权。每个 JSONL 代码块中，一行代表一个事件，逐条交给 `apply` 并使用最新 rev。`--input` 接受单个 JSON 对象或数组，不直接接受多行 JSONL。
 
 ```sh
 python3 -B tools/harness.py apply demo --at 0 <<'JSON'
@@ -124,7 +125,7 @@ JSON
 
 ## 从主张到待作者审核
 
-本页事件示例的最后一段走内部报告路径。使用[外投案例](../benchmarks/release-v1/publication_paths.py)核对外投专用字段，并阅读[投稿规范](publication.md)。示例中的独立意见和通过标记仅用于临时测试。
+本页事件示例的最后一段走内部报告路径。外投时按[投稿规范](publication.md)补齐目标和政策信息。请使用实际审查记录。
 
 ```jsonl
 {"op":"significance","target":"C01@1","confidence":"medium","report":{"file":"claim-value.md","context":"claim-value","independent":true}}
@@ -147,7 +148,7 @@ JSON
 |---|---|
 | 交接 | `{"op":"note","text":"客户端、环境、已完成事项、缺失材料和下一步"}` |
 | 过程适配 | `{"op":"adapt","prover":["..."],"verifier":["..."]}`，可选 `replace` 与 `file` |
-| 子目标 | 开放项先登记编号、标题、状态。验证、替代和排除字段见[状态契约](project-state.md) |
+| 子目标 | 开放项先登记编号、标题、状态。验证、替代和排除字段见[项目状态](project-state.md) |
 | 暂停和恢复 | `{"op":"pause","reason":"待独立复核"}` 与 `{"op":"resume"}` |
 | 纯文字返修 | `{"op":"revise","reason":"解释优势界"}`，上限为 `config.max_revisions`（全自动默认 5 次，分批默认 2 次） |
 | 返回研究 | `{"op":"reopen","reason":"新增技术缺口"}`，失效节点先 `withdraw` |
@@ -251,7 +252,7 @@ python3 -B tools/harness.py formal --file path/to/proof.ec --file path/to/protoc
 
 ## 写作前后检查
 
-先按[环境预检](agent-setup.md#环境预检)确认工具可用。`audit-structure` 读取 `--source`，`preflight-manuscript` 另需 `--pdf`、`--log` 和 `--mapping`。只读诊断不会登记预检。协调器提交 `preflight` 时附独立视觉报告、编辑记录，外投稿另附当日 `policy_check`。工具记录实际检查的输入和诊断。任何修订使用新文件路径，`manuscript` 必须匹配预检稿及其 `supplementary_evidence`。
+先按[环境预检](agent-setup.md#环境预检)确认工具可用。`audit-structure` 读取 `--source`，`preflight-manuscript` 另需 `--pdf`、`--log` 和 `--mapping`。只读诊断不会登记预检。协调器提交 `preflight` 时附独立视觉报告、编辑记录，面向外部投稿的稿件另附当日 `policy_check`。工具记录实际检查的输入和诊断。任何修订使用新文件路径，`manuscript` 必须匹配预检稿及其 `supplementary_evidence`。
 
 ## 终审导出与独立验包
 

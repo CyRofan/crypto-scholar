@@ -1,4 +1,4 @@
-# 09　Agent 客户端使用指南
+# Agent 客户端使用指南
 
 ## 适用条件与开始
 
@@ -40,7 +40,7 @@ python3 -B tools/harness.py doctor
 ## 独立验证与外部模型调用
 
 - **原生子代理**：[Codex 子代理说明](https://learn.chatgpt.com/docs/agent-configuration/subagents)介绍在聊天中明确要求委派；[Antigravity 子代理说明](https://antigravity.google/docs/subagents/)解释独立会话与工作区选项；其他支持隔离原生子代理的客户端（如 Claude Code、Cursor 等）同理。以当前账号、可用能力和实际上下文为准。需要独立复核时显式请求子代理，并确认**不继承作者对话**。仅改变角色称谓不构成隔离。
-- **用户授权的外部模型 API / CLI**：宿主 Agent 自身底层对接任意模型 API（如 DeepSeek、Anthropic、OpenAI 兼容接口或本地模型）完全不受限制。此外，若**用户明确授权**，协调器也可以通过用户指定的外部模型 API 或模型 CLI 执行独立审查或跨模型复核（有助于降低同源模型的共同偏差），但必须严格遵守两项约束：仅传递经 `pack` 剥离后的最小任务包、不超出用户允许外传的材料范围，并照常记录实际模型与隔离凭据。**未经用户明确授权**，Agent 禁止自行调用外部模型 API/CLI 或外传未公开草稿。
+- **外部模型调用**。本地工具不调用模型。宿主之外的模型 API 或 CLI 仅在用户明确授权后使用，限于指定服务和允许外传的材料。只传递复核所需的最小任务包，记录实际模型与隔离依据。
 - **无隔离子代理时的降级方案**：在同一客户端新开干净会话，附待审材料和对应专项提示词。可用下面的交接语：
 
 ```text
@@ -49,7 +49,7 @@ python3 -B tools/harness.py doctor
 不得修改原稿、批准自己的工作或代替协调器更新状态。只返回报告。
 ```
 
-隔离审查时只交付任务包。`verify` 也可能返回交接备注，`status` 和 `STATE.md` 还可能包含其他评审意见，均由协调器留存；协调器通过 `python3 -B tools/harness.py plan 项目名` 获取下一步调度计划，并通过 `python3 -B tools/harness.py pack 项目名 --role 角色 ...`生成不含交接备注和禁用文件的干净任务包。将报告交回原会话时，先核对版本和隔离情况，无法确认独立性的报告只计自检。
+协调器按[任务与隔离](research-rounds.md#任务与隔离)准备材料。盲审者只接收允许的文件和角色提示词。完整状态输出、交接备注和其他评审意见留在协调器端。无法确认独立性的意见只计自检。
 
 ## 常见限制
 
@@ -63,17 +63,10 @@ python3 -B tools/harness.py doctor
 
 ## 排查技能发现问题
 
-1. 打开包含 `tools/` 和 `prompts/` 的仓库根目录，重新建立会话。Claude Code 可输入 `/crypto-` 查看两个候选命令。2026-12-17 在 2.1.267 常规会话中确认两项均可见，同版本 `--bare` 会话未列出它们。
-2. 在根目录运行以下离线检查。预期输出 `OK`，表示共享指令入口、技能名称、符号链接和相对引用通过检查。Claude Code 可用 `/memory` 确认导入了 `AGENTS.md`。自然语言能否触发、能否检索和隔离审查还需分别确认。
-
-```sh
-python3 -B -m unittest discover -s tests -p test_skill_entries.py -v
-```
-
-3. 若链接被检出成文本文件，请在支持符号链接的环境重新检出。临时可要求客户端“读取 `.agents/skills/crypto-verify/SKILL.md` 并按其中协议执行只读检查”。主控使用 `.agents/skills/crypto-scholar/SKILL.md`。
+1. 在包含 `tools/` 和 `prompts/` 的仓库根目录新建会话，确认客户端可以读取两个 [技能入口](../.agents/skills/)。
+2. Claude Code 使用 [CLAUDE.md](../CLAUDE.md) 导入项目指令。若技能链接被检出成文本文件，在支持符号链接的环境重新检出。
+3. 可让客户端读取 [只读技能](../.agents/skills/crypto-verify/SKILL.md) 并核查已有项目。核对实际会话隔离能力，禁止把完整项目目录交给盲审者。
 
 ## 跨端交接
 
 无需在客户端之间传递密钥。先停止原端写入，在新端说“使用 `crypto-verify` 核对 `demo` 的状态与 `plan`，暂不推进”。核对[研究检查点](project-state.md)后，若要继续，明确指定主控技能与项目名。历史提示中的旧主控名改用 `crypto-scholar`，不要改写冻结的文档或重建项目。
-
-契约 4 的客户端应保留任务回执、声明依赖和独立复核上下文，按[本地验收说明](../benchmarks/release-v1/README.md)分开核对可自动检查的规则与人工责任。无系统级隔离时只传递允许的副本，禁止把完整项目目录交给盲审者。

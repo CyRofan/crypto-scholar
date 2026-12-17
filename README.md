@@ -1,6 +1,6 @@
 # CryptoScholar
 
-面向密码学研究的 AI 多智能体 Harness（参考 Google DeepMind / Google Research **Cogentic** 架构），支持**任意密码学大方向或细分方向**。
+面向密码学研究的 AI 多智能体 Harness（参考 Google DeepMind / Google Research [Cogentic](https://arxiv.org/html/2609.40324v2) 架构），支持**任意密码学大方向或细分方向**。
 
 > **你决定研究课题和核心贡献。** 主控在授权范围内协调研究、验证与写作，成果交给作者审核。
 > 给出方向 → 文献检索与候选查新 → 用户选题 → 研究与独立复核 → 锁定目标和大纲 → 编译预检 → 四方盲审与终审 → 本地交付
@@ -56,6 +56,17 @@ cd crypto-scholar
 
 > 仅需查新、检查证明或审稿时，使用[只读技能 `crypto-verify`](docs/agent-setup.md)，不会启动研究或消耗轮次。
 
+## 查看或继续已有研究
+
+忘记项目名时，在仓库根目录运行 `python3 -B tools/harness.py list`。把下表中的 `demo` 换成列出的项目名。
+
+| 目的 | 在客户端中说 |
+|---|---|
+| 只看进度 | 检查 demo 的进度、证据和剩余轮次，暂不推进。 |
+| 继续研究 | 从 demo 的检查点继续，先核对已完成的工作。 |
+
+若列表为空，先确认仓库位置和项目目录。研究记录默认保存在本机的 `runs/`，换机时请按[恢复步骤](docs/project-state.md#恢复次序)交接。
+
 ## 多 Agent 协作
 
 协调器按[轮次协议](docs/research-rounds.md)分派工作。多条路线先用 `screen` 排查重复任务和共同的参数障碍，再为不同证明策略准备隔离上下文。技术判断保留独立证明重建、反例审查、横向复核和查新。引理经隔离复验后才能入账，成稿每次换版都要重新四方盲审。
@@ -64,10 +75,8 @@ cd crypto-scholar
 
 ## 文档导航
 
-- **协议与架构**：[文档索引](docs/README.md) · [总体架构](docs/architecture.md) · [Cogentic 适配](docs/cogentic-design.md) · [客户端设置](docs/agent-setup.md) · [状态与验证工具](docs/state-tools.md)
+- **协议与架构**：[文档索引](docs/README.md) · [总体架构](docs/architecture.md) · [客户端设置](docs/agent-setup.md) · [状态与验证工具](docs/state-tools.md)
 - **技能与提示词**：[crypto-scholar（主流程）](.agents/skills/crypto-scholar/SKILL.md) · [crypto-verify（只读复核）](.agents/skills/crypto-verify/SKILL.md) · [协调器提示词](prompts/orchestrator.md)
-- **验收与维护**：[手工验收案例](examples/research-workflow/README.md) · [维护指南与测试命令](AGENTS.md) · [调度与开销复算](benchmarks/context-cost-v1/README.md)
+- **写作与交付**：[论文模板](templates/README.md) · [投稿规范](docs/publication.md) · [导出与验包](docs/state-tools.md#终审导出与独立验包)
 
 > `ready` 表示待作者审核。内部报告保留定位理由和未核风险，系统不会自动投稿。
-
-首次接手先看[契约 4 逐项验收](benchmarks/release-v1/strict-acceptance.md)。[本地复算](benchmarks/release-v1/README.md)使用合成材料，真实盲评与模型用量另计。
