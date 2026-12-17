@@ -1,19 +1,27 @@
 """Regression for the evaluation protocol and coverage evidence checks."""
 
+import hashlib
 import importlib.util
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BENCH = ROOT / "benchmarks" / "lattice-novelty-v1"
+PROOF_BENCH = ROOT / "benchmarks" / "lattice-proof-v1"
 sys.path.insert(0, str(ROOT / "tools"))
-from checks import novelty, rank
+import harness
+from checks import bound, lattice, novelty, rank
 
 spec = importlib.util.spec_from_file_location("benchscore", BENCH / "score.py")
 benchscore = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(benchscore)
+
+proof_spec = importlib.util.spec_from_file_location("proofscore", PROOF_BENCH / "score.py")
+proofscore = importlib.util.module_from_spec(proof_spec)
+proof_spec.loader.exec_module(proofscore)
 
 
 class LatticeBench(unittest.TestCase):
@@ -91,6 +99,98 @@ class LatticeBench(unittest.TestCase):
             for line in (ROOT / "docs" / "state-tools.md").read_text(encoding="utf-8").splitlines()
             if line.startswith("{")
         ]
-        self.assertFalse(rank(rows[0]["topics"], for_offer=True)[0]["excluded"])
-        claim = next(row for row in rows if "novelty" in row)
+        events = [row for row in rows if "op" in row]
+        bound_reqs = [row for row in rows if "chain" in row or "steps" in row]
+        lattice_reqs = [row for row in rows if "mode" in row]
+        self.assertEqual(len(events), 24)
+        self.assertEqual(len(bound_reqs), 2)
+        self.assertEqual(len(lattice_reqs), 3)
+        offer_row = next(row for row in events if row["op"] == "offer")
+        self.assertFalse(rank(offer_row["topics"], for_offer=True)[0]["excluded"])
+        claim = next(row for row in events if "novelty" in row)
         self.assertTrue(novelty(claim["novelty"])["eligible"])
+        checked_chain = bound(bound_reqs[0])
+        self.assertFalse(checked_chain["implied_by_coefficients"])
+        self.assertEqual(checked_chain["deficit"], {"delta": "3"})
+        checked_dag = bound(bound_reqs[1])
+        self.assertTrue(checked_dag["implied_by_coefficients"])
+        self.assertTrue(checked_dag["resources"]["within_budget"])
+        for req in lattice_reqs:
+            self.assertTrue(lattice(req)["ok"], req)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            name = "demo"
+            rev = harness.make(base, name)["rev"]
+            root = base / name
+
+            def create_files(obj):
+                if isinstance(obj, list):
+                    for item in obj:
+                        create_files(item)
+                elif isinstance(obj, dict):
+                    for k, v in obj.items():
+                        if k in ("file", "source", "pdf") and isinstance(v, str):
+                            target = root / v
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            if not target.exists():
+                                prefix = "%PDF-1.4\n" if v.endswith(".pdf") else ""
+                                target.write_text(prefix + "示例证据 " + v, encoding="utf-8")
+                        elif k == "raw" and isinstance(v, list):
+                            for item in v:
+                                target = root / item
+                                target.parent.mkdir(parents=True, exist_ok=True)
+                                target.write_text("col\n1\n", encoding="utf-8")
+                        else:
+                            create_files(v)
+
+            for event in events:
+                create_files(event)
+                res = harness.execute(base, name, "apply", rev, [event])
+                self.assertTrue(res["ok"])
+                rev = res["rev"]
+            self.assertEqual(rev, 24)
+            final = harness.execute(base, name, "verify")
+            self.assertTrue(final["ok"])
+            self.assertEqual(final["phase"], "待作者审核")
+
+    def test_proof_benchmark_suite_and_manifest(self):
+        key = proofscore.answer_key()
+        cases = proofscore.read(PROOF_BENCH / "cases" / "main.json")
+        self.assertEqual(len(cases), 12)
+        self.assertEqual({c["id"] for c in cases}, set(key))
+        # Verify frozen MANIFEST.sha256 matches every benchmark file.
+        for line in (PROOF_BENCH / "MANIFEST.sha256").read_text(encoding="utf-8").splitlines():
+            expected_hash, rel = line.split("  ", 1)
+            actual = hashlib.sha256((PROOF_BENCH / rel).read_bytes()).hexdigest()
+            self.assertEqual(actual, expected_hash, rel)
+        # Perfect answers score 12/12, 8/8 flaws detected, 0 false rejects.
+        perfect = [
+            {
+                "id": item,
+                "verdict": exp["verdict"],
+                "class": exp["class"],
+                "reason": "数学推导",
+                "limit": "给定前提",
+            }
+            for item, exp in key.items()
+        ]
+        res = proofscore.score(key, perfect)
+        self.assertEqual(res["exact_class"], 12)
+        self.assertEqual(res["flaw_detected"], 8)
+        self.assertEqual(res["false_reject"], 0)
+        # Missing answers count as U, wrong valid counts as false_reject.
+        partial = [
+            {"id": "L01", "verdict": "FLAW", "class": "Q", "reason": "Jensen", "limit": "T>=2"},
+            {"id": "L09", "verdict": "FLAW", "class": "I", "reason": "误判", "limit": "无"},
+        ]
+        res2 = proofscore.score(key, partial)
+        self.assertEqual(res2["flaw_detected"], 1)
+        self.assertEqual(res2["false_reject"], 1)
+        self.assertEqual(res2["unknown"], 10)
+        # Inconsistent VALID/class pair is rejected.
+        with self.assertRaises(ValueError):
+            proofscore.score(
+                key,
+                [{"id": "L09", "verdict": "VALID", "class": "Q", "reason": "x", "limit": "y"}],
+            )

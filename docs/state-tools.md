@@ -10,28 +10,33 @@
 python3 -B tools/harness.py list
 python3 -B tools/harness.py verify demo
 python3 -B tools/harness.py status demo
+python3 -B tools/harness.py pack demo --role proof --route A
+python3 -B tools/harness.py audit-manuscript demo --id M01@1
 ```
 
 新建时才运行 `python3 -B tools/harness.py init demo`。成功时 `phase` 为“发现”，`rev=0`，`remaining=3`。已有目录不会被覆盖。
 
 - 项目名只传 `demo`，对应 `runs/demo/`。首字符用字母、数字或下划线，可含中文、点和连字符，最长 96 个字符，末尾不能是点。指定其他父目录时把 `--root 父目录` 放在子命令之前，每次保持一致。旧的纯 Markdown 项目需先核对原始证据，不能直接当作已登记项目。
-- `verify` 只读重放日志，检查事件、依赖、文件 SHA-256 与 STATE 视图。`ok=true` 表示记录一致。阶段、疑点、实际报告内容和是否允许投稿必须另查。`status` 还返回完整状态。两者都含交接备注，盲审时仅由协调器检查，再向审查者提供脱离历史的任务包。
+- `verify` 只读重放日志，检查事件、依赖、文件 SHA-256 与 STATE 视图。`ok=true` 表示记录一致。阶段、疑点、实际报告内容和是否允许投稿必须另查。`status` 还返回完整状态。两者都含交接备注，盲审时仅由协调器检查，再通过只读命令 `pack demo --role <角色> [--round R001] [--route A] [--target 编号] [--referee-role correctness|novelty|fit]` 按角色白名单生成隔离任务包。`pack` 先验项目完整性，返回 `prompt`、`allowed_files`、`excluded_contexts` 与 `context`，自动隐藏 `note`、兄弟路线未验证草稿及其他审稿意见。可选角色：`researcher`、`proof`、`adversary`、`cross`、`novelty`、`advisor`、`referee`、`auditor`、`lemma`。
 - `apply demo --at N` 从标准输入或 `--input 路径` 读取单个 JSON 对象或非空数组。N 是刚读到的 rev。整批校验通过才写日志，每个事件使 rev 增加 1。成功后以返回的 rev 为准。不要编造用户选择、补证或继续授权。
 - 日志与 `STATE.md` 分两次写入。命令被中断时，先复查 rev 和已完成步骤，避免重复提交。仅视图有误时用 `python3 -B tools/harness.py sync demo --at N` 重建，原有差异视图会另存备份。日志或证据异常按[恢复流程](project-state.md)处理。
-- `file`、`pdf`、`manuscript.source` 和 `raw` 数组中的文件名均相对于**研究项目目录**。`paths[].source` 填来源编号（如 `S01@1`）。先保存证据再登记。文件须非空，路径不能含隐藏分量、上级跳转、符号链接，也不能指向根目录的 `STATE.md`。Markdown 不能残留模板占位符。
+- `file`、`pdf`、`manuscript.source` 和 `raw` 数组中的文件名均相对于**研究项目目录**。`paths[].source` 填来源编号（如 `S01@1`）。先保存证据再登记。文件须非空，路径不能含隐藏分量、上级跳转、符号链接，也不能指向根目录的 `STATE.md`。Markdown 不能残留模板占位符，JSON 须格式合法且无重复键。
 - 发生冲突、检查失败或输出中断，先重新读取状态。退出码 0 表示命令执行成功（仍需看业务判定），1 表示检查发现不一致，2 表示输入、流程或 I/O 错误。不得通过直接改日志绕过。写入工具只由协调器使用。
 
 ## 选题、签发与结算
 
-下面以新建的 demo 为例，展示从候选表到审计的事件顺序。先创建实际证据文件，不能用示例占位内容充当审查或授权。每个 JSONL 代码块中，一行代表一个事件，逐条交给 `apply` 并使用最新 rev。`--input` 接受单个 JSON 对象或数组，不直接接受多行 JSONL。以下主线在空项目中依次提交共 23 个事件。
+下面以新建的 demo 为例，展示从登记来源、候选表到审计的事件顺序。先创建实际证据文件，不能用示例占位内容充当审查或授权。每个 JSONL 代码块中，一行代表一个事件，逐条交给 `apply` 并使用最新 rev。`--input` 接受单个 JSON 对象或数组，不直接接受多行 JSONL。以下主线在空项目中依次提交共 24 个事件。
 
 ```sh
 python3 -B tools/harness.py apply demo --at 0 <<'JSON'
-{"op":"offer","topics":[{"id":"T01@1","title":"同一安全游戏下改进损失","scores":[4,4,3,5,3,4],"novelty":"clear","risk":false,"test":"代入最强界","stop":"已被通用变换覆盖","file":"topics/T01-v1.md","scope":"已核对同类方案、一般转换和后续版本，剩余贡献是允许非零错误","paths":[{"kind":"transform","source":"S01@1","locator":"修订本定理 3","mapping":"转换要求完美正确，候选允许小概率错误","result":"blocked","gap":"无法从非零错误推出完美正确性"}]}]}
+{"op":"register","id":"S01@1","file":"sources/S01-v1.md","deps":[],"location":"原文 URL、修订日期、页码与定理号"}
+JSON
+python3 -B tools/harness.py apply demo --at 1 <<'JSON'
+{"op":"offer","topics":[{"id":"T01@1","title":"同一安全游戏下改进损失","scores":[4,4,3,5,3,4],"novelty":"clear","risk":false,"test":"代入最强界","stop":"已被通用变换覆盖","file":"topics/T01-v1.md","audit":{"file":"novelty/T01-v1.md","context":"novelty-0","independent":true},"scope":"已核对同类方案、一般转换和后续版本，剩余贡献是允许非零错误","paths":[{"kind":"transform","source":"S01@1","locator":"修订本定理 3","mapping":"转换要求完美正确，候选允许小概率错误","result":"blocked","gap":"无法从非零错误推出完美正确性"}]}]}
 JSON
 ```
 
-`rank` 从标准输入或 `--input` 只读取上面的 topics 数组，不检查文件。可把返回的 topics 直接交给 offer，工具会重算 score 和 excluded，核对实际档案。课题内容、评分依据或档案变更必须升版，禁止沿用旧 ID。六项评分顺序见[选题规范](topic-selection.md)。四种 novelty 值为 clear（已查范围未发现覆盖）、unknown（尚未排除）、partial（部分覆盖）、covered（已覆盖）。unknown 还要给 `doubt` 具体疑点。得分和查新标记须有证据。本例 `offer` 后应停在“待选择”，得分 77，剩余 3 轮。实际获得用户选择后才能提交 `select`。下面假设进一步查证时出现了新疑点。
+来源节点 `S` 可在发现和待选择阶段提前登记。新提交的 `offer` 会核对 `paths[].source` 均已登记有效；`clear` 课题除 `paths` 和 `scope` 外，还须附独立查新报告 `audit`（`file`、`context`、`independent=true`，且报告文件不能是课题档案本身）。`rank` 从标准输入或 `--input` 只读取上面的 topics 数组，不检查文件或已登记来源。可把返回的 topics 直接交给 offer，工具会重算 score 和 excluded，核对实际档案。课题内容、评分依据、查新报告或档案变更必须升版，禁止沿用旧 ID。六项评分顺序见[选题规范](topic-selection.md)。四种 novelty 值为 clear（已查范围未发现覆盖）、unknown（尚未排除）、partial（部分覆盖）、covered（已覆盖）。unknown 还要给 `doubt` 具体疑点。得分和查新标记须有证据。本例 `offer` 后应停在“待选择”，得分 77，剩余 3 轮。实际获得用户选择后才能提交 `select`；若所引来源在待选择期间被撤回，将拒绝选定该课题。下面假设进一步查证时出现了新疑点。
 
 ```jsonl
 {"op":"select","topic":"T01@1","user":"用户实际选题原话","commitment":"固定游戏 G 和基线 B，改善查询损失","target":"暂定 PKC"}
@@ -43,35 +48,35 @@ JSON
 ```
 
 - 选中 unknown 时在 select 中附 `"question":"Q01"` 自动登记，勿再 issue。其他新疑点按需 issue。每个项目保留疑点历史，禁止换编号重复探索。影响某个次要主张时先隔离该主张，issue 用于阻塞当前核心贡献的疑点。
-- 单路线只填 A。每次 begin 消耗一轮，创建对应的证据子目录可由协调器在写文件时完成。开始后补齐 A 及可能的 B 各自 draft、proof、adversary。每个 context 是实际独立会话标识，不能把同一会话改名。`pass=false` 表示该步骤已审但有问题。cross 针对整轮，只有通过的路线才可登记，整轮横审未过需先修复。
+- 单路线只填 A。同轮不同路线不能指向同一主张版本，历史轮次已尝试的主张版本重做时须升版。每次 begin 消耗一轮，创建对应的证据子目录可由协调器在写文件时完成。开始后补齐 A 及可能的 B 各自 draft、proof、adversary。若某条路线在 `draft` 阶段即确认走不通，可附 `"status":"dead_end"` 跳过该路线的 `proof` 与 `adversary` 而不中断兄弟路线；全部路线均为 `dead_end` 时无需 `cross`，可直接 `close`。每个 context 是实际独立会话标识，不能把同一会话改名。`pass=false` 表示该步骤已审但有问题。`cross` 支持按候选路线逐条给出 `"verdicts":{"A":true,"B":false}`（全部候选路线判定相同时也可简写 `"pass":true/false`），只有单稿复核与对应 `cross` 判定均通过的候选路线才可登记主张。
 - 主张版本按实际命题填写。不同新命题用新编号或版本。每步保存并提交后才进入下一步。只恢复未完成步骤。每个步骤使用不同文件和独立上下文。
 
 ```jsonl
 {"op":"step","step":"B.draft","file":"rounds/R001/B.md","context":"author-b"}
 {"op":"step","step":"B.proof","file":"rounds/R001/B-proof.md","context":"proof-b","independent":true,"pass":true}
 {"op":"step","step":"B.adversary","file":"rounds/R001/B-counter.md","context":"counter-b","independent":true,"pass":true}
-{"op":"step","step":"cross","file":"rounds/R001/cross.md","context":"cross-1","independent":true,"pass":true}
-{"op":"resolve","id":"Q01","file":"novelty/Q01-resolution.md"}
-{"op":"close","file":"rounds/R001/record.md","progress":true}
+{"op":"step","step":"cross","file":"rounds/R001/cross.md","context":"cross-1","independent":true,"verdicts":{"A":true,"B":true}}
+{"op":"resolve","id":"Q01","file":"novelty/Q01-resolution.md","context":"novelty-q1","independent":true}
+{"op":"close","file":"rounds/R001/record.md","progress":true,"failure_modes":["adaptive-query"]}
 ```
 
-两路线共用一轮，`begin` 后余额为 2。`close` 要求全部步骤都有结果，`pass=false` 的复核也算已完成，但不会放行对应主张。`progress` 只记录有凭据的进展。不能完成的轮次可用 `{"op":"abort","file":"rounds/R001/failure.md","reason":"具体原因"}` 中止，不退款且该轮不能登记主贡献。未解核心疑点在结算时自动暂停，补证后 resolve 再 resume。连续两轮无进展时下一次 begin 须附 `diagnosis` 与 `test`，没有新检验就暂停。三轮后仅用户明确继续时发 `{"op":"new-batch","user":"实际原话"}`。材料齐备时可直接写作，无需新批次。
+两路线共用一轮，`begin` 后余额为 2。`resolve` 须提供独立于本题草稿作者的 `context` 与 `independent=true`（不得复用草稿文件），并可按需附带 `sources`、`paths`、`scope` 做结构化核验。`close` 要求全部预期步骤都有结果，`pass=false` 或 `dead_end` 也算已完成，但不会放行对应主张；可选附带 `failure_modes` 标签数组记录本轮暴露的失败模式，供下轮 `pack` 注入研究员和顾问。`progress` 只记录有凭据的进展。不能完成的轮次可用 `{"op":"abort","file":"rounds/R001/failure.md","reason":"具体原因"}` 中止，不退款且该轮不能登记主贡献。未解核心疑点在结算时自动暂停，补证后 resolve 再 resume。连续两轮无进展时下一次 begin 须附 `diagnosis` 与 `test`，没有新检验就暂停。三轮后仅用户明确继续时发 `{"op":"new-batch","user":"实际原话"}`。材料齐备时可直接写作，无需新批次。
 
 ## 登记证据与撤回
 
 以下为各类事件的字段示例，按需提交。L、X 的报告和 C 的查新记录均须实际独立复核。相同版本不能覆盖，依赖先登记。跨轮重复的基础结果可复用。每份独立报告提交前检查是否对应所列版本与结论。验证工具只能检查声明、完整性与依赖关系。
 
 ```jsonl
-{"op":"register","id":"S01@1","file":"sources/S01-v1.md","deps":[],"location":"原文 URL、修订日期、页码与定理号"}
-{"op":"register","id":"L01@1","file":"proofs/L01-v1.md","deps":["S01@1"],"author":"author-a","verification":{"file":"reviews/L01-v1.md","context":"isolated-1","independent":true}}
+{"op":"register","id":"L01@1","file":"proofs/L01-v1.md","deps":["S01@1"],"author":"author-a","from_round":"R001","from_route":"A","verification":{"file":"reviews/L01-v1.md","context":"isolated-1","independent":true}}
+{"op":"register","id":"D01@1","file":"dead-ends/D01-v1.md","deps":["S01@1"],"round":"R001","route":"B","category":"method_failed","summary":"直接混合在自适应查询下引入线性损失","reopen_if":"找到无需独立性假设的新混合论证","modes":["adaptive-query"]}
 {"op":"register","id":"X01@1","file":"experiments/X01/report.md","raw":["experiments/X01/data.csv"],"deps":[],"author":"experimenter","reproduction":{"file":"experiments/X01/replay.md","context":"reproducer","independent":true}}
-{"op":"register","id":"C01@1","file":"rounds/R001/A.md","deps":["L01@1"],"round":"R001","route":"A","performance":false,"novelty":{"claim":"C01@1","file":"novelty/C01-v1.md","decision":"clear","sources":["S01@1"],"layers":{"direct":"原文定位与差异","specialization":"参数代入","transform":"通用转换前提","composition":"组合链断点","residual":"剩余价值"},"scope":"已核对同类方案、一般转换和后续版本，剩余贡献是允许非零错误","paths":[{"kind":"transform","source":"S01@1","locator":"修订本定理 3","mapping":"转换要求完美正确，候选允许小概率错误","result":"blocked","gap":"无法从非零错误推出完美正确性"}]}}
+{"op":"register","id":"C01@1","file":"rounds/R001/A.md","deps":["L01@1"],"round":"R001","route":"A","performance":false,"novelty":{"claim":"C01@1","file":"novelty/C01-v1.md","context":"novelty-c1","independent":true,"decision":"clear","sources":["S01@1"],"layers":{"direct":"原文定位与差异","specialization":"参数代入","transform":"通用转换前提","composition":"组合链断点","residual":"剩余价值"},"scope":"已核对同类方案、一般转换和后续版本，剩余贡献是允许非零错误","paths":[{"kind":"transform","source":"S01@1","locator":"修订本定理 3","mapping":"转换要求完美正确，候选允许小概率错误","result":"blocked","gap":"无法从非零错误推出完美正确性"}]}}
 ```
 
-`novelty` 只读接收上述内层 novelty 对象，检查五层字段和来源编号。`eligible=true` 仅代表记录的判定允许继续。
+`novelty` 只读接收上述内层 novelty 对象，检查五层字段、来源编号与可选的独立审查标记。`eligible=true` 仅代表记录的判定允许继续。
 
-- S、L、X 可在研究或暂停时登记。对 L 要核对独立复验，对 X 要核对重跑结果，`raw` 可列实验代码、输入、参数和原始数据。示例的 X 是独立材料，不是 C 的依赖。
-- C 只能在研究阶段、无活动轮次且本题无未解疑点时登记。所指轮次须已正常结算并与当前课题匹配。`id` 与 `file` 必须分别等于该路线签发的主张版本和草稿路径。该路线的 proof、adversary 与整轮 cross 均须通过。`performance=true` 时直接依赖须含有效 X。
+- S、D 可在发现、待选择、研究或暂停时登记；L、X 可在研究或暂停时登记。L 可选附带 `from_round`（及 `from_route`）标记从失败或成功轮次提取的溯源。D 的 `category` 限 `falsified`（已证伪命题）、`method_failed`（方法行不通）、`insufficient_info`（资料不足）；登记 `falsified` 时须同时提供 `author` 与独立 `verification`。对 L 要核对独立复验，对 X 要核对重跑结果，`raw` 可列实验代码、输入、参数和原始数据。示例的 X、D 是独立材料，不是 C 的依赖。
+- C 只能在研究阶段、无活动轮次且本题无未解疑点时登记。所指轮次须已正常结算并与当前课题匹配，对应路线不能为 `dead_end`。`id` 与 `file` 必须分别等于该路线签发的主张版本和草稿路径。该路线的 proof、adversary 与对应 `cross` 判定均须通过；`novelty` 须附独立于草稿作者的 `context` 与 `independent=true`，且查新报告不得复用草稿或轮次步骤文件。`performance=true` 时直接依赖须含有效 X。
 
 发现来源勘误时提交 `{"op":"withdraw","id":"S01@1","reason":"勘误新增前提 P，旧证明未满足"}`。下游 L、C、X、M 会暂停引用。若影响当前写作或已审稿件，回到研究。旧版永久留存，新版逐个重新登记。专项只读检查仅报告应撤回的节点。
 
@@ -95,7 +100,7 @@ JSON
 {"op":"finish","id":"M01@1","checks":{"novelty":true,"policy":true,"disclosure":true,"anonymous":true,"compiled":true,"citations":true,"reproduction":true,"responses":true,"packages":true},"report":{"file":"reviews/v1/final.md","context":"auditor","independent":true}}
 ```
 
-`write` 前按[投稿规范](publication.md)核实正式目标。当前稿每个角色只能登记一次。`cleared` 表示没有未关闭的重大问题。定稿审计者须与作者和三位审稿者分开。通过 `finish` 后阶段为“待作者审核”。每个检查项都需在审计报告中提供对应依据，不适用须解释。程序只查 PDF 文件头，编译、排版与匿名仍须读成稿。审计通过也不自动投稿。
+`write` 前按[投稿规范](publication.md)核实正式目标。当前稿每个角色只能登记一次。`cleared` 表示没有未关闭的重大问题。三位审稿者及定稿审计者均须与论文作者、所涉主张和引理/实验作者上下文分离，且不得复用任意已有审稿或审计报告文件。通过 `finish` 后阶段为“待作者审核”。每个检查项都需在审计报告中提供对应依据，不适用须解释。定稿审计前可先运行只读命令 `python3 -B tools/harness.py audit-manuscript demo [--id M01@1] [--bib ...] [--log ...] [--claims-map ...] [--forbidden-term ...]` 静态扫描 LaTeX 交叉引用、BibTeX 键、模板占位符、`TODO`/`FIXME`、非匿名 `\author`/`\thanks`/本机路径/明文 PDF `/Author` 元数据、编译日志错误以及主张映射表与已登记非撤回节点的一致性；静态扫描仍不替代人工读成稿和版面核查。审计通过也不自动投稿。
 
 | 操作 | 事件示例与约束 |
 |---|---|
@@ -114,4 +119,26 @@ python3 -B tools/harness.py bound <<'JSON'
 JSON
 ```
 
-每行表示 from ≤ scale × to + terms 的线性组合。系数为非负整数或分数字符串，例如 `"1/3"`。所有符号按相互独立的非负量处理，资源代入必须预先完成。该例得到 `deficit={"delta":"3"}`，说明直接组合比目标多出 3δ。输出 false 不证明目标为假，true 也不证明定理本身可用。
+支持两种归约输入：线性链（`chain` 每行表示 `from ≤ scale × to + terms`）与分支 DAG 归约（`root` + `steps`，每行表示 `from ≤ Σ coeff × term`）。系数支持非负整数、分数字符串（如 `"1/3"`）以及非负符号多项式（如 `"2*q_H + 1"`、`"(q_H + 1)*q_D^2"`）。每步还可附带可选 `cost`，配合顶层 `resources`（`initial` 与 `budget`）同时核算时间与查询开销。所有符号按相互独立的非负量处理。上例得到 `deficit={"delta":"3"}`，说明直接组合比目标多出 3δ。下面示例展示带符号系数、分支归约与资源预算的核验：
+
+```sh
+python3 -B tools/harness.py bound <<'JSON'
+{"root":"Adv_CCA","steps":[{"from":"Adv_CCA","terms":{"Adv_OW":"2*q_H","Adv_MAC":1,"delta":"q_H + 1"},"cost":{"t":"q_H","q_H":1}},{"from":"Adv_OW","terms":{"Adv_LWE":1,"eps":1},"cost":{"t":"q_D"}}],"goal":{"Adv_LWE":"2*q_H","Adv_MAC":1,"delta":"q_H + 1","eps":"2*q_H"},"resources":{"initial":{"t":"t_A","q_H":"q_A"},"budget":{"t":"t_A + q_H + q_D","q_H":"q_A + 1"}}}
+JSON
+```
+
+输出 `implied_by_coefficients=false` 不证明目标为假，`true` 也不证明定理本身可用。
+
+格密码参数与有限分布的只读确定性核验使用 `lattice` 子命令，支持三种模式：`ring_ntt`（环次数、模数素性、完全/不完全 NTT 同余条件及字节大小）、`gaussian`（$\sigma$ 与 $s = \sqrt{2\pi}\sigma$ 口径换算、对照误差诊断及 Banaszczyk 尾界）与 `convolution`（$\mathrm{CBD}_\eta$、有界均匀及自定义有限 PMF 的精确卷积、并集界与独立同分布假设对照）：
+
+```sh
+python3 -B tools/harness.py lattice <<'JSON'
+{"mode":"ring_ntt","n":256,"q":3329,"k":3,"ntt":"incomplete","bit_budget":{"pk_poly":3,"pk_bits":12,"seed_bytes":32,"ct_u_poly":3,"ct_u_bits":10,"ct_v_bits":4}}
+JSON
+python3 -B tools/harness.py lattice <<'JSON'
+{"mode":"gaussian","convention":"sigma","value":3.2,"dimension":256,"tail_factor":2}
+JSON
+python3 -B tools/harness.py lattice <<'JSON'
+{"mode":"convolution","distribution":{"type":"cbd","eta":2},"copies":4,"threshold":4,"union_count":256}
+JSON
+```

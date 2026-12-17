@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import harness
-from checks import FINAL, LAYERS, REFEREES, bound, novelty, rank
+from checks import FINAL, LAYERS, REFEREES, bound, lattice, novelty, rank
 
 
 def findings():
@@ -42,6 +42,7 @@ def topic(key="T01@1", **kwargs):
     }
     if kwargs.get("novelty", "clear") == "clear":
         item.update(findings())
+        item["audit"] = report(f"topic-audit-{key}")
     return {**item, **kwargs}
 
 
@@ -55,6 +56,8 @@ def audit():
         "claim": "C01@1",
         "decision": "clear",
         "file": "audit.md",
+        "context": "novelty-auditor",
+        "independent": True,
         "sources": ["S01@1"],
         "layers": {k: "合成案例 " + k for k in LAYERS},
     }
@@ -150,6 +153,14 @@ class Checks(unittest.TestCase):
         del old["scope"]
         with self.assertRaises(ValueError):
             rank([old], for_offer=True)
+        no_audit = topic()
+        del no_audit["audit"]
+        with self.assertRaises(ValueError):
+            rank([no_audit], for_offer=True)
+        with self.assertRaises(ValueError):
+            rank([topic(audit={"file": "topic.md", "context": "n1", "independent": True})])
+        with self.assertRaises(ValueError):
+            novelty(dict(audit(), independent=False))
 
     def test_missing_tail_term(self):
         data = dict(audit(), decision="covered")
@@ -167,6 +178,167 @@ class Checks(unittest.TestCase):
             novelty(data)
         path["bound"]["goal"]["delta"] = 1
         self.assertFalse(novelty(data)["eligible"])
+
+    def test_bound_symbolic_dag_and_resources(self):
+        # Symbolic chain from docs/novelty-review.md: a <= q*b + eps, b <= c + delta.
+        sym = {
+            "chain": [
+                {"from": "a", "to": "b", "scale": "q", "terms": {"eps": 1}},
+                {"from": "b", "to": "c", "scale": 1, "terms": {"delta": 1}},
+            ],
+            "goal": {"c": "q", "eps": 1},
+        }
+        res = bound(sym)
+        self.assertFalse(res["implied_by_coefficients"])
+        self.assertEqual(res["deficit"], {"delta": "q"})
+        sym["goal"]["delta"] = "q"
+        self.assertTrue(bound(sym)["implied_by_coefficients"])
+
+        # Polynomial expansion with parentheses and rational coefficients.
+        poly_req = {
+            "chain": [
+                {"from": "x", "to": "y", "scale": "(q_H + 1) * (2*q_D + 1/2)", "terms": {}},
+            ],
+            "goal": {"y": "2*q_D*q_H + 2*q_D + 1/2*q_H + 1/2"},
+        }
+        poly_res = bound(poly_req)
+        self.assertTrue(poly_res["implied_by_coefficients"])
+        self.assertEqual(poly_res["derived"]["y"], "2*q_D*q_H + 2*q_D + 1/2*q_H + 1/2")
+
+        # Branching DAG reduction with resource budget tracking.
+        dag = {
+            "root": "Adv_CCA",
+            "steps": [
+                {
+                    "from": "Adv_CCA",
+                    "terms": {"Adv_OW": "2*q_H", "Adv_MAC": 1, "delta": "q_H + 1"},
+                    "cost": {"t": "q_H", "q_H": 1},
+                },
+                {
+                    "from": "Adv_OW",
+                    "terms": {"Adv_LWE": 1, "eps": 1},
+                    "cost": {"t": "q_D"},
+                },
+            ],
+            "goal": {"Adv_LWE": "2*q_H", "Adv_MAC": 1, "delta": "q_H + 1", "eps": "2*q_H"},
+            "resources": {
+                "initial": {"t": "t_A", "q_H": "q_A"},
+                "budget": {"t": "t_A + q_H + q_D", "q_H": "q_A + 1"},
+            },
+        }
+        dag_res = bound(dag)
+        self.assertTrue(dag_res["implied_by_coefficients"])
+        self.assertTrue(dag_res["resources"]["within_budget"])
+        # Exceeding resource budget blocks implied_by_coefficients even when advantage matches.
+        dag["resources"]["budget"]["t"] = "t_A + q_H"
+        over_res = bound(dag)
+        self.assertFalse(over_res["implied_by_coefficients"])
+        self.assertFalse(over_res["resources"]["within_budget"])
+        self.assertEqual(over_res["resources"]["deficit"], {"t": "q_D"})
+
+        # Check invalid expressions, cycles, and disconnected steps.
+        for bad_expr in ("-1", "q - 1", "1/q", "q^0", "(q + 1", "", True, 1.5):
+            with self.assertRaises(ValueError):
+                bound({"chain": [{"from": "a", "to": "b", "scale": bad_expr, "terms": {}}], "goal": {"b": 1}})
+        with self.assertRaises(ValueError):
+            bound(
+                {
+                    "root": "a",
+                    "steps": [
+                        {"from": "a", "terms": {"b": 1}},
+                        {"from": "b", "terms": {"a": 1}},
+                    ],
+                    "goal": {"c": 1},
+                }
+            )
+        with self.assertRaises(ValueError):
+            bound(
+                {
+                    "root": "a",
+                    "steps": [
+                        {"from": "a", "terms": {"b": 1}},
+                        {"from": "c", "terms": {"d": 1}},
+                    ],
+                    "goal": {"b": 1},
+                }
+            )
+
+    def test_lattice_checks(self):
+        # ML-KEM-768: n=256, q=3329, k=3, incomplete NTT, pk=1184B, ct=1088B.
+        mlkem = lattice(
+            {
+                "mode": "ring_ntt",
+                "n": 256,
+                "q": 3329,
+                "k": 3,
+                "ntt": "incomplete",
+                "bit_budget": {
+                    "pk_poly": 3,
+                    "pk_bits": 12,
+                    "seed_bytes": 32,
+                    "ct_u_poly": 3,
+                    "ct_u_bits": 10,
+                    "ct_v_bits": 4,
+                },
+            }
+        )
+        self.assertTrue(mlkem["ok"])
+        self.assertTrue(mlkem["q_is_prime"])
+        self.assertEqual(mlkem["effective_dim"], 768)
+        self.assertEqual(mlkem["sizes"], {"pk_bytes": 1184, "ct_bytes": 1088})
+        # Same q=3329 fails full negacyclic NTT mod 512.
+        bad_ntt = lattice({"mode": "ring_ntt", "n": 256, "q": 3329, "ntt": "negacyclic"})
+        self.assertFalse(bad_ntt["ok"])
+        self.assertFalse(bad_ntt["ntt_ok"])
+        # ML-DSA q=8380417 passes full negacyclic NTT mod 512.
+        mldsa = lattice({"mode": "ring_ntt", "n": 256, "q": 8380417, "ntt": "negacyclic"})
+        self.assertTrue(mldsa["ok"])
+        self.assertTrue(mldsa["ntt_ok"])
+
+        # Gaussian sigma vs s=sqrt(2*pi)*sigma mismatch detection + Banaszczyk tail.
+        g_ok = lattice({"mode": "gaussian", "convention": "sigma", "value": 3.2, "dimension": 256, "tail_factor": 2})
+        self.assertTrue(g_ok["ok"])
+        self.assertLess(g_ok["banaszczyk"]["log2_tail_upper_bound"], -290.0)
+        g_mismatch = lattice(
+            {
+                "mode": "gaussian",
+                "convention": "sigma",
+                "value": 10,
+                "compare_convention": "s",
+                "compare_value": 10,
+            }
+        )
+        self.assertFalse(g_mismatch["ok"])
+        self.assertIn("√(2π)", g_mismatch["issues"][0])
+
+        # Exact discrete convolution: CBD_2 has mean 0, variance 1; 4 copies has variance 4.
+        conv = lattice(
+            {
+                "mode": "convolution",
+                "distribution": {"type": "cbd", "eta": 2},
+                "copies": 4,
+                "threshold": 4,
+                "union_count": 256,
+            }
+        )
+        self.assertTrue(conv["ok"])
+        self.assertEqual(conv["mean"], "0")
+        self.assertEqual(conv["variance"], "4")
+        self.assertEqual(conv["support_range"], [-8, 8])
+        self.assertIn("warning", conv["iid_assumption_two_sided"])
+        # Custom PMF and uniform distribution.
+        uconv = lattice({"mode": "convolution", "distribution": {"type": "uniform", "low": -1, "high": 1}, "copies": 2})
+        self.assertEqual(uconv["variance"], "4/3")
+        pconv = lattice(
+            {
+                "mode": "convolution",
+                "distribution": {"type": "pmf", "weights": {"-1": "1/4", "0": "1/2", "1": "1/4"}},
+                "copies": 2,
+            }
+        )
+        self.assertEqual(pconv["variance"], "1")
+        with self.assertRaises(ValueError):
+            lattice({"mode": "convolution", "distribution": {"type": "pmf", "weights": {"0": "1/2"}}, "copies": 1})
 
 
 class Project(unittest.TestCase):
@@ -213,7 +385,19 @@ class Project(unittest.TestCase):
             self.commit(*actions)
         self.assertEqual((self.root / harness.JOURNAL).read_bytes(), before)
 
+    def register_source(self, key="S01@1", file="source.md"):
+        self.commit(
+            {
+                "op": "register",
+                "id": key,
+                "deps": [],
+                "file": file,
+                "location": "定理 1",
+            }
+        )
+
     def select(self):
+        self.register_source()
         self.commit({"op": "offer", "topics": [topic()]})
         self.commit(
             {
@@ -247,14 +431,9 @@ class Project(unittest.TestCase):
         }
 
     def sources(self):
+        if "S01@1" not in self.read()["state"]["nodes"]:
+            self.register_source()
         self.commit(
-            {
-                "op": "register",
-                "id": "S01@1",
-                "deps": [],
-                "file": "source.md",
-                "location": "定理 1",
-            },
             {
                 "op": "register",
                 "id": "L03@2",
@@ -262,7 +441,7 @@ class Project(unittest.TestCase):
                 "file": "lemma.md",
                 "author": "first",
                 "verification": report("second"),
-            },
+            }
         )
 
     def writing(self):
@@ -303,7 +482,7 @@ class Project(unittest.TestCase):
 
     def test_legacy_offer_replays_but_cannot_be_reselected(self):
         item = topic()
-        del item["scope"], item["paths"]
+        del item["scope"], item["paths"], item["audit"]
         action = {"op": "offer", "topics": [item]}
         self.reject(action)
         file = self.root / harness.JOURNAL
@@ -331,10 +510,12 @@ class Project(unittest.TestCase):
                 "target": "期刊",
             }
         )
+        self.commit({"op": "register", "id": "S01@1", "deps": [], "file": "source.md", "location": "定理 1"})
         self.commit({"op": "offer", "topics": [topic("T01@2", file="new.md")]})
         self.assertNotIn("legacy_coverage", self.read())
 
     def test_frozen_offer_and_rank_round_trip(self):
+        self.register_source()
         items = rank([topic(), topic("T02@1", novelty="covered", file="covered.md")])
         for item in items:
             item.update(score=99, excluded="")
@@ -401,7 +582,16 @@ class Project(unittest.TestCase):
         self.assertEqual(self.read()["phase"], "暂停")
         self.reject({"op": "resume"})
         self.reject({"op": "begin", "routes": {"A": "C07@1"}})
-        self.commit({"op": "resolve", "id": "Q01", "file": "answer.md"}, {"op": "resume"})
+        self.commit(
+            {
+                "op": "resolve",
+                "id": "Q01",
+                "file": "answer.md",
+                "context": "novelty-q1",
+                "independent": True,
+            },
+            {"op": "resume"},
+        )
         self.assertEqual(self.read()["remaining"], 1)
         self.assertEqual(self.read()["total"], 5)
         self.assertEqual(self.read()["state"]["questions"]["Q01"]["round"], "R005")
@@ -529,13 +719,14 @@ class Project(unittest.TestCase):
             harness.make(self.base, self.name)
         with self.assertRaises(ValueError):
             harness.make(self.base, "../oops")
+        self.register_source()
         (self.root / "topic.md").symlink_to(self.root / "STATE.md")
         self.reject({"op": "offer", "topics": [topic()]})
         with self.assertRaises(ValueError):
             harness.execute(self.base, self.name, "apply", 99, [{"op": "note", "text": "旧"}])
         with self.assertRaises(ValueError):
             harness.evidence(self.root, "../external")
-        self.assertEqual(self.read()["rev"], 0)
+        self.assertEqual(self.read()["rev"], 1)
 
     def test_command_line(self):
         def run(*args, data=""):
@@ -603,6 +794,694 @@ class Project(unittest.TestCase):
         self.assertEqual(self.read()["rev"], 1)
         self.assertTrue(self.read("verify")["ok"])
         self.assertEqual(before, snapshot())
+
+    def test_init_folders_and_json_evidence(self):
+        for folder in (
+            "topics",
+            "sources",
+            "proofs",
+            "dead-ends",
+            "novelty",
+            "rounds",
+            "experiments",
+            "venue",
+            "paper",
+            "reviews",
+        ):
+            self.assertTrue((self.root / folder).is_dir(), folder)
+        good = self.root / "novelty" / "ok.json"
+        good.write_text('{"a": 1}\n', encoding="utf-8")
+        self.assertEqual(len(harness.evidence(self.root, "novelty/ok.json")), 64)
+        bad = self.root / "novelty" / "bad.json"
+        bad.write_text("{broken", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            harness.evidence(self.root, "novelty/bad.json")
+        dup = self.root / "novelty" / "dup.json"
+        dup.write_text('{"a": 1, "a": 2}', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            harness.evidence(self.root, "novelty/dup.json")
+
+    def test_offer_source_and_audit_gates(self):
+        # Offer fails before S01@1 is registered.
+        self.reject({"op": "offer", "topics": [topic()]})
+        self.register_source()
+        no_audit = topic()
+        del no_audit["audit"]
+        self.reject({"op": "offer", "topics": [no_audit]})
+        self.commit({"op": "offer", "topics": [topic()]})
+        # S02@1 can also be registered while in choose phase.
+        self.register_source("S02@1", "source2.md")
+        # Withdrawing S01@1 blocks selecting T01@1.
+        self.commit({"op": "withdraw", "id": "S01@1", "reason": "勘误"})
+        self.reject(
+            {
+                "op": "select",
+                "topic": "T01@1",
+                "user": "选择 T01",
+                "commitment": "紧致性",
+                "target": "模拟",
+            }
+        )
+
+    def test_dead_end_and_per_route_cross(self):
+        self.select()
+        self.sources()
+        # Duplicate claim IDs within the same round are rejected.
+        self.reject({"op": "begin", "routes": {"A": "C01@1", "B": "C01@1"}})
+        # Route B declared dead_end skips B.proof/B.adversary while A proceeds.
+        self.commit(
+            {"op": "begin", "routes": {"A": "C01@1", "B": "C02@1"}},
+            step("A.draft", 1),
+            step("A.proof", 1),
+            step("A.adversary", 1),
+            {"op": "step", "step": "B.draft", "context": "r1-B.draft", "file": "r1-B.draft.md", "status": "dead_end"},
+        )
+        self.reject(step("B.proof", 1))
+        self.reject(
+            {
+                "op": "step",
+                "step": "cross",
+                "context": "r1-cross",
+                "file": "r1-cross.md",
+                "independent": True,
+                "pass": True,
+                "verdicts": {"A": True},
+            }
+        )
+        self.reject(
+            {
+                "op": "step",
+                "step": "cross",
+                "context": "r1-cross",
+                "file": "r1-cross.md",
+                "independent": True,
+                "verdicts": {"A": True, "B": False},
+            }
+        )
+        self.commit(
+            {
+                "op": "step",
+                "step": "cross",
+                "context": "r1-cross",
+                "file": "r1-cross.md",
+                "independent": True,
+                "verdicts": {"A": True},
+            },
+            {"op": "close", "file": "r1-close.md", "progress": True},
+        )
+        self.commit(self.claim())
+        self.reject(
+            dict(
+                self.claim(),
+                id="C02@1",
+                route="B",
+                file="r1-B.draft.md",
+                novelty=dict(audit(), claim="C02@1", file="audit2.md"),
+            )
+        )
+        # Historical claim ID C02@1 cannot be reused in R002 without version bump.
+        self.reject({"op": "begin", "routes": {"A": "C02@1"}})
+        # Dual candidate routes with split cross verdicts: A passes, B fails.
+        self.commit(
+            {"op": "begin", "routes": {"A": "C02@2", "B": "C03@1"}},
+            step("A.draft", 2),
+            step("A.proof", 2),
+            step("A.adversary", 2),
+            step("B.draft", 2),
+            step("B.proof", 2),
+            step("B.adversary", 2),
+            {
+                "op": "step",
+                "step": "cross",
+                "context": "r2-cross",
+                "file": "r2-cross.md",
+                "independent": True,
+                "verdicts": {"A": True, "B": False},
+            },
+            {"op": "close", "file": "r2-close.md", "progress": True},
+        )
+        self.commit(
+            dict(
+                self.claim(),
+                id="C02@2",
+                round="R002",
+                route="A",
+                file="r2-A.draft.md",
+                novelty=dict(audit(), claim="C02@2", file="audit-c02.md"),
+            )
+        )
+        self.reject(
+            dict(
+                self.claim(),
+                id="C03@1",
+                round="R002",
+                route="B",
+                file="r2-B.draft.md",
+                novelty=dict(audit(), claim="C03@1", file="audit-c03.md"),
+            )
+        )
+        # All routes dead_end skips cross and closes directly.
+        self.commit(
+            {"op": "begin", "routes": {"A": "C04@1"}},
+            {"op": "step", "step": "A.draft", "context": "r3-A.draft", "file": "r3-A.draft.md", "status": "dead_end"},
+        )
+        self.reject(step("cross", 3))
+        self.commit({"op": "close", "file": "r3-close.md", "progress": False})
+
+    def test_isolation_on_claim_resolve_review_finish(self):
+        self.select()
+        self.sources()
+        self.commit({"op": "issue", "id": "Q01", "detail": "缺原文附录"})
+        self.one_round(1)
+        # resolve requires independent context, distinct from draft author and draft file.
+        self.reject({"op": "resolve", "id": "Q01", "file": "q1.md"})
+        self.reject(
+            {
+                "op": "resolve",
+                "id": "Q01",
+                "file": "q1.md",
+                "context": "r1-A.draft",
+                "independent": True,
+            }
+        )
+        self.reject(
+            {
+                "op": "resolve",
+                "id": "Q01",
+                "file": "r1-A.draft.md",
+                "context": "novelty-q1",
+                "independent": True,
+            }
+        )
+        self.commit(
+            {
+                "op": "resolve",
+                "id": "Q01",
+                "file": "q1.md",
+                "context": "novelty-q1",
+                "independent": True,
+                "sources": ["S01@1"],
+                **findings(),
+            },
+            {"op": "resume"},
+        )
+        # register(C) rejects missing context, draft author context, and reused step files.
+        no_ctx = audit()
+        del no_ctx["context"], no_ctx["independent"]
+        self.reject(dict(self.claim(), novelty=no_ctx))
+        self.reject(dict(self.claim(), novelty=dict(audit(), context="r1-A.draft")))
+        self.reject(dict(self.claim(), novelty=dict(audit(), file="r1-A.draft.md")))
+        self.reject(dict(self.claim(), novelty=dict(audit(), file="r1-A.proof.md")))
+        self.commit(self.claim(), {"op": "write", "claims": ["C01@1"], "file": "cfp.md", "target": "模拟"})
+        self.manuscript(1)
+        # Referees cannot be claim draft author or lemma author.
+        self.reject(
+            {
+                "op": "review",
+                "id": "M01@1",
+                "role": "correctness",
+                "cleared": True,
+                "report": report("r1-A.draft"),
+            }
+        )
+        self.reject(
+            {
+                "op": "review",
+                "id": "M01@1",
+                "role": "correctness",
+                "cleared": True,
+                "report": report("first"),
+            }
+        )
+        for role in REFEREES:
+            self.commit(
+                {
+                    "op": "review",
+                    "id": "M01@1",
+                    "role": role,
+                    "cleared": True,
+                    "report": report(f"m1-{role}"),
+                }
+            )
+        # Final auditor cannot be claim draft author.
+        self.reject(
+            {
+                "op": "finish",
+                "id": "M01@1",
+                "checks": dict.fromkeys(FINAL, True),
+                "report": report("r1-A.draft"),
+            }
+        )
+        self.commit(
+            {
+                "op": "finish",
+                "id": "M01@1",
+                "checks": dict.fromkeys(FINAL, True),
+                "report": report("m1-audit"),
+            }
+        )
+        # Reopen -> new manuscript M01@2 cannot reuse M01@1's final audit report.
+        self.commit(
+            {"op": "reopen", "reason": "微调"},
+            {"op": "write", "claims": ["C01@1"], "file": "cfp2.md", "target": "模拟"},
+        )
+        self.manuscript(2)
+        self.reject(
+            {
+                "op": "review",
+                "id": "M01@2",
+                "role": "fit",
+                "cleared": True,
+                "report": {"context": "m2-fit", "file": "m1-audit.md", "independent": True},
+            }
+        )
+        for role in REFEREES:
+            self.commit(
+                {
+                    "op": "review",
+                    "id": "M01@2",
+                    "role": role,
+                    "cleared": True,
+                    "report": report(f"m2-{role}"),
+                }
+            )
+        self.reject(
+            {
+                "op": "finish",
+                "id": "M01@2",
+                "checks": dict.fromkeys(FINAL, True),
+                "report": {"context": "m2-audit", "file": "m1-audit.md", "independent": True},
+            }
+        )
+
+    def test_legacy_replay_without_new_isolation_fields(self):
+        # Craft a historical v1 journal: offer without audit/registered S, resolve without context,
+        # register(C) without novelty.context, and cross with boolean pass.
+        legacy_topic = topic()
+        del legacy_topic["audit"]
+        legacy_nov = audit()
+        del legacy_nov["context"], legacy_nov["independent"]
+        events_spec = [
+            ({"op": "offer", "topics": [legacy_topic]}, ["topic.md"]),
+            (
+                {
+                    "op": "select",
+                    "topic": "T01@1",
+                    "user": "选 T01",
+                    "commitment": "目标",
+                    "target": "会议",
+                },
+                [],
+            ),
+            ({"op": "issue", "id": "Q01", "detail": "旧疑点"}, []),
+            ({"op": "begin", "routes": {"A": "C01@1"}}, []),
+            (step("A.draft", 1), ["r1-A.draft.md"]),
+            (step("A.proof", 1), ["r1-A.proof.md"]),
+            (step("A.adversary", 1), ["r1-A.adversary.md"]),
+            (step("cross", 1), ["r1-cross.md"]),
+            ({"op": "resolve", "id": "Q01", "file": "old-q1.md"}, ["old-q1.md"]),
+            ({"op": "close", "file": "old-close.md", "progress": True}, ["old-close.md"]),
+            (
+                {"op": "register", "id": "S01@1", "deps": [], "file": "source.md", "location": "定理 1"},
+                ["source.md"],
+            ),
+            (
+                {
+                    "op": "register",
+                    "id": "C01@1",
+                    "deps": [],
+                    "file": "r1-A.draft.md",
+                    "round": "R001",
+                    "route": "A",
+                    "performance": False,
+                    "novelty": legacy_nov,
+                },
+                ["r1-A.draft.md", "audit.md"],
+            ),
+        ]
+        file = self.root / harness.JOURNAL
+        log = json.loads(file.read_text(encoding="utf-8"))
+        for idx, (action, paths) in enumerate(events_spec, 1):
+            for p in paths:
+                self.put(p)
+            ev = {
+                "rev": idx,
+                "time": harness.stamp(),
+                "action": action,
+                "files": {p: harness.evidence(self.root, p) for p in sorted(set(paths))},
+                "prev": log["tip"],
+            }
+            log["tip"] = harness.checksum(ev)
+            log["events"].append(ev)
+        file.write_text(harness.encode(log) + "\n", encoding="utf-8")
+        self.rev = len(events_spec)
+        harness.execute(self.base, self.name, "sync", at=self.rev)
+        res = self.read("verify")
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["rev"], len(events_spec))
+        self.assertNotIn("legacy_coverage", res)
+
+    def test_dead_end_nodes_and_lemma_provenance(self):
+        self.register_source()
+        # Method-failed D node can be registered during discover without verification.
+        self.commit(
+            {
+                "op": "register",
+                "id": "D01@1",
+                "deps": ["S01@1"],
+                "file": "dead-ends/D01-v1.md",
+                "category": "method_failed",
+                "summary": "直接归约在模数较小时失效",
+                "reopen_if": "出现新降模引理",
+                "modes": ["norm-bound-loose"],
+            }
+        )
+        # Falsified D node requires author + independent verification.
+        self.reject(
+            {
+                "op": "register",
+                "id": "D02@1",
+                "deps": [],
+                "file": "dead-ends/D02-v1.md",
+                "category": "falsified",
+                "summary": "存在反例",
+                "reopen_if": "改变前提",
+            }
+        )
+        self.reject(
+            {
+                "op": "register",
+                "id": "D02@1",
+                "deps": [],
+                "file": "dead-ends/D02-v1.md",
+                "category": "falsified",
+                "summary": "存在反例",
+                "reopen_if": "改变前提",
+                "author": "same-ctx",
+                "verification": report("same-ctx"),
+            }
+        )
+        self.commit(
+            {
+                "op": "register",
+                "id": "D02@1",
+                "deps": [],
+                "file": "dead-ends/D02-v1.md",
+                "category": "falsified",
+                "summary": "存在最小维反例",
+                "reopen_if": "加强前提假设",
+                "author": "finder",
+                "verification": report("checker"),
+            }
+        )
+        self.commit({"op": "offer", "topics": [topic()]})
+        self.commit(
+            {
+                "op": "select",
+                "topic": "T01@1",
+                "user": "选择 T01",
+                "commitment": "紧致性",
+                "target": "模拟",
+            }
+        )
+        # Aborted round can still be cited as from_round when salvaging a verified lemma.
+        self.commit(
+            {"op": "begin", "routes": {"A": "C01@1"}},
+            step("A.draft", 1),
+            {"op": "abort", "file": "r1-abort.md", "reason": "主路线受阻"},
+        )
+        self.reject(
+            {
+                "op": "register",
+                "id": "L01@1",
+                "deps": ["S01@1"],
+                "file": "proofs/L01-v1.md",
+                "author": "a1",
+                "from_route": "A",
+                "verification": report("v1"),
+            }
+        )
+        self.commit(
+            {
+                "op": "register",
+                "id": "L01@1",
+                "deps": ["S01@1"],
+                "file": "proofs/L01-v1.md",
+                "author": "a1",
+                "from_round": "R001",
+                "from_route": "A",
+                "verification": report("v1"),
+            }
+        )
+        # Close with structured failure_modes.
+        self.commit(
+            {"op": "begin", "routes": {"A": "C02@1"}},
+            {"op": "step", "step": "A.draft", "context": "r2-A.draft", "file": "r2-A.draft.md", "status": "dead_end"},
+            {"op": "close", "file": "r2-close.md", "progress": False, "failure_modes": ["adaptive-query"]},
+        )
+        self.assertEqual(self.read()["state"]["rounds"]["R002"]["failure_modes"], ["adaptive-query"])
+        # Withdrawing S01@1 cascades to D01@1 and L01@1, leaving D02@1 intact.
+        self.commit({"op": "withdraw", "id": "S01@1", "reason": "勘误"})
+        nodes = self.read()["state"]["nodes"]
+        self.assertIn("withdrawn", nodes["D01@1"])
+        self.assertIn("withdrawn", nodes["L01@1"])
+        self.assertNotIn("withdrawn", nodes["D02@1"])
+
+    def test_pack_isolation_and_cli(self):
+        self.select()
+        self.sources()
+        self.register_source("S02@1", "source-withdrawn.md")
+        self.commit({"op": "withdraw", "id": "S02@1", "reason": "已撤回"})
+        self.commit(
+            {"op": "note", "text": "SECRET_COORDINATOR_NOTE"},
+            {
+                "op": "register",
+                "id": "D01@1",
+                "deps": ["S01@1"],
+                "file": "dead-ends/D01-v1.md",
+                "category": "method_failed",
+                "summary": "旧路线失败",
+                "reopen_if": "新引理",
+                "modes": ["adaptive-query"],
+            },
+            {"op": "begin", "routes": {"A": "C01@1", "B": "C02@1"}},
+            step("A.draft", 1),
+            step("B.draft", 1),
+            step("A.proof", 1),
+        )
+        # Researcher for A sees D01@1 and S01@1, never sibling draft B or withdrawn S02@1 or note.
+        p_res = harness.pack(self.base, self.name, "researcher", route="A")
+        self.assertTrue(p_res["ok"])
+        self.assertNotIn("SECRET_COORDINATOR_NOTE", json.dumps(p_res))
+        self.assertIn("dead-ends/D01-v1.md", p_res["allowed_files"])
+        self.assertIn("source.md", p_res["allowed_files"])
+        self.assertNotIn("r1-B.draft.md", p_res["allowed_files"])
+        self.assertNotIn("source-withdrawn.md", p_res["allowed_files"])
+        # Proof/adversary on A see A.draft only, never B.draft or A.proof, and exclude A.draft ctx.
+        p_adv = harness.pack(self.base, self.name, "adversary", route="A")
+        self.assertIn("r1-A.draft.md", p_adv["allowed_files"])
+        self.assertNotIn("r1-B.draft.md", p_adv["allowed_files"])
+        self.assertNotIn("r1-A.proof.md", p_adv["allowed_files"])
+        self.assertIn("r1-A.draft", p_adv["excluded_contexts"])
+        self.assertNotIn("SECRET_COORDINATOR_NOTE", json.dumps(p_adv))
+        # Cross sees both candidate drafts but NOT A.proof.
+        p_cross = harness.pack(self.base, self.name, "cross")
+        self.assertIn("r1-A.draft.md", p_cross["allowed_files"])
+        self.assertIn("r1-B.draft.md", p_cross["allowed_files"])
+        self.assertNotIn("r1-A.proof.md", p_cross["allowed_files"])
+        # Novelty on C01@1 sees A.draft + active S01@1, excludes draft author.
+        p_nov = harness.pack(self.base, self.name, "novelty", target="C01@1")
+        self.assertIn("r1-A.draft.md", p_nov["allowed_files"])
+        self.assertIn("source.md", p_nov["allowed_files"])
+        self.assertNotIn("source-withdrawn.md", p_nov["allowed_files"])
+        self.assertEqual(p_nov["excluded_contexts"], ["r1-A.draft"])
+        # Complete round, register C01@1, move to manuscript review, and test referee/auditor packs.
+        self.commit(
+            step("A.adversary", 1),
+            step("B.proof", 1),
+            step("B.adversary", 1),
+            step("cross", 1),
+            {"op": "close", "file": "r1-close.md", "progress": True, "failure_modes": ["norm-gap"]},
+            self.claim(),
+            {"op": "write", "claims": ["C01@1"], "file": "cfp.md", "target": "模拟"},
+        )
+        self.manuscript(1)
+        self.commit(
+            {
+                "op": "review",
+                "id": "M01@1",
+                "role": "correctness",
+                "cleared": True,
+                "report": report("ref-corr"),
+            }
+        )
+        p_ref = harness.pack(self.base, self.name, "referee", referee_role="novelty")
+        self.assertIn("v1.pdf", p_ref["allowed_files"])
+        self.assertNotIn("ref-corr.md", p_ref["allowed_files"])
+        self.assertNotIn("SECRET_COORDINATOR_NOTE", json.dumps(p_ref))
+        for ctx in ("writer", "r1-A.draft", "first", "ref-corr"):
+            self.assertIn(ctx, p_ref["excluded_contexts"])
+        p_aud = harness.pack(self.base, self.name, "auditor")
+        self.assertIn("ref-corr.md", p_aud["allowed_files"])
+        self.assertIn("dead-ends/D01-v1.md", p_aud["allowed_files"])
+        self.assertNotIn("SECRET_COORDINATOR_NOTE", json.dumps(p_aud))
+        p_adv_role = harness.pack(self.base, self.name, "advisor")
+        self.assertEqual(p_adv_role["context"]["recent_rounds"][0]["failure_modes"], ["norm-gap"])
+        self.assertNotIn("SECRET_COORDINATOR_NOTE", json.dumps(p_adv_role))
+        # Isolated lemma pack validates candidate file.
+        self.put("proofs/candidate.md")
+        p_lem = harness.pack(self.base, self.name, "lemma", target="proofs/candidate.md")
+        self.assertIn("proofs/candidate.md", p_lem["allowed_files"])
+        self.assertIn("source.md", p_lem["allowed_files"])
+        # CLI pack returns 0 when valid and 1 when STATE.md is corrupted.
+        cli = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(ROOT / "tools/harness.py"),
+                "--root",
+                str(self.base),
+                "pack",
+                self.name,
+                "--role",
+                "auditor",
+            ],
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(cli.returncode, 0, cli.stderr)
+        self.assertTrue(json.loads(cli.stdout)["ok"])
+        (self.root / harness.VIEW).write_text("tampered", encoding="utf-8")
+        cli_bad = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(ROOT / "tools/harness.py"),
+                "--root",
+                str(self.base),
+                "pack",
+                self.name,
+                "--role",
+                "auditor",
+            ],
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(cli_bad.returncode, 1)
+        self.assertFalse(json.loads(cli_bad.stdout)["ok"])
+
+    def test_audit_manuscript_static_checks_and_cli(self):
+        self.writing()
+        # Create clean anonymous manuscript with valid bib, labels, log, and claims_map.
+        (self.root / "paper" / "v1").mkdir(parents=True, exist_ok=True)
+        (self.root / "paper" / "v1" / "refs.bib").write_text(
+            "@inproceedings{reg05, title={LWE}, author={Regev}, year={2005}}\n",
+            encoding="utf-8",
+        )
+        (self.root / "paper" / "v1" / "main.tex").write_text(
+            "\\documentclass{article}\n"
+            "\\author{Anonymous}\n"
+            "\\begin{document}\n"
+            "\\section{Intro}\\label{sec:intro}\n"
+            "See Section~\\ref{sec:intro} and \\cite{reg05}.\n"
+            "\\begin{theorem}\\label{thm:main}Result.\\end{theorem}\n"
+            "\\bibliography{refs}\n"
+            "\\end{document}\n",
+            encoding="utf-8",
+        )
+        (self.root / "paper" / "v1" / "main.pdf").write_bytes(b"%PDF-1.4\n/Author ()\n")
+        (self.root / "paper" / "v1" / "main.log").write_text("Output written on main.pdf.\n", encoding="utf-8")
+        (self.root / "paper" / "v1" / "claims.json").write_text(
+            json.dumps([{"node": "C01@1", "label": "thm:main"}]), encoding="utf-8"
+        )
+        self.commit(
+            {
+                "op": "manuscript",
+                "id": "M01@1",
+                "author": "writer",
+                "pdf": "paper/v1/main.pdf",
+                "source": "paper/v1/main.tex",
+            }
+        )
+        clean = harness.audit_manuscript(
+            self.base,
+            self.name,
+            claims_map_path="paper/v1/claims.json",
+            forbidden_terms=["SecretLab"],
+        )
+        self.assertTrue(clean["ok"], clean)
+        self.assertEqual(clean["summary"]["citations"], 1)
+        self.assertEqual(clean["summary"]["labels"], 2)
+
+        # Now revise to M01@2 with intentional leaks, missing cite/ref, TODO, PDF Author, and log error.
+        self.commit({"op": "revise", "reason": "测试静态审计拦截"})
+        (self.root / "paper" / "v2").mkdir(parents=True, exist_ok=True)
+        (self.root / "paper" / "v2" / "refs.bib").write_text(
+            "@inproceedings{reg05, title={LWE}}\n", encoding="utf-8"
+        )
+        (self.root / "paper" / "v2" / "main.tex").write_text(
+            "\\author{Alice Smith}\n"
+            "\\thanks{Supported by SecretLab}\n"
+            "TODO fix proof \\cite{missing99} \\ref{thm:ghost}\n"
+            "Path /Users/alice/paper and https://github.com/alice/repo\n"
+            "\\bibliography{refs}\n",
+            encoding="utf-8",
+        )
+        (self.root / "paper" / "v2" / "main.pdf").write_bytes(b"%PDF-1.4\n/Author (Alice Smith)\n")
+        (self.root / "paper" / "v2" / "main.log").write_text(
+            "! LaTeX Error: File missing.\nOverfull \\hbox (12pt too wide)\n", encoding="utf-8"
+        )
+        (self.root / "paper" / "v2" / "claims.json").write_text(
+            json.dumps([{"node": "C01@1", "label": "thm:missing"}]), encoding="utf-8"
+        )
+        self.commit(
+            {
+                "op": "manuscript",
+                "id": "M01@2",
+                "author": "writer",
+                "pdf": "paper/v2/main.pdf",
+                "source": "paper/v2/main.tex",
+            }
+        )
+        cli = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(ROOT / "tools/harness.py"),
+                "--root",
+                str(self.base),
+                "audit-manuscript",
+                self.name,
+                "--claims-map",
+                "paper/v2/claims.json",
+                "--forbidden-term",
+                "SecretLab",
+            ],
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(cli.returncode, 1)
+        dirty = json.loads(cli.stdout)
+        self.assertFalse(dirty["ok"])
+        joined = "\n".join(dirty["issues"])
+        for needle in (
+            "TODO",
+            "missing99",
+            "thm:ghost",
+            "Alice Smith",
+            "\\thanks",
+            "本机绝对路径",
+            "代码仓库链接",
+            "SecretLab",
+            "PDF 元数据 /Author",
+            "LaTeX Error",
+            "thm:missing",
+        ):
+            self.assertIn(needle, joined)
+        self.assertTrue(any("Overfull" in w for w in dirty["warnings"]))
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ description: 对 CryptoScholar 密码学研究进行专项只读验证，包括�
 1. 确认待审对象与版本。隔离审稿或离线演练只看指定材料，跳过可能透露交接备注和其他评审意见的状态命令。普通项目核查按[工具手册](../../../docs/state-tools.md)运行 `python3 -B tools/harness.py verify 项目名`。仅在需要且允许读取历史时再运行 `status`。只有给定材料时也可单独审查，不创建项目。
 2. 按用户范围选择以下角色，并实际检查原文或推导。只要求项目完整性检查时报告文件校验和阶段即可。
    - 查新用[五层审查](../../../prompts/discovery/novelty-reviewer.md)。给出定理版本、前提映射、资源损失与剩余命题。用 `novelty` 核对字段，用 `bound` 检查适用的非负线性界，禁止把系数比较当作实际归约证明。
-   - 技术复核用[单稿](../../../prompts/verification/proof-verifier.md)、[反例](../../../prompts/verification/counterexample-reviewer.md)或[横向复核](../../../prompts/verification/cross-reviewer.md)。检查适用的[格密码条件](../../../docs/lattice-cryptography.md)。
+   - 技术复核用[单稿](../../../prompts/verification/proof-verifier.md)、[反例](../../../prompts/verification/counterexample-reviewer.md)或[横向复核](../../../prompts/verification/cross-reviewer.md)。检查适用的[格密码条件](../../../docs/lattice-cryptography.md)，必要时用 `lattice` 复算环/NTT、高斯口径与离散卷积。
    - 复现实验用[实验员](../../../prompts/research/experimenter.md)。只在授权范围内用临时目录重算，不改项目证据。无重跑条件则列出限制。
-   - 模拟审稿按[三种审稿角色](../../../prompts/review/referee.md)在可用的独立上下文分别进行。单一指定角色只做该项。成稿检查按[审计清单](../../../prompts/review/manuscript-auditor.md)。
+   - 模拟审稿按[三种审稿角色](../../../prompts/review/referee.md)在可用的独立上下文分别进行。单一指定角色只做该项。成稿检查按[审计清单](../../../prompts/review/manuscript-auditor.md)，可先用 `audit-manuscript` 做 LaTeX 引用、匿名与日志静态扫描。
 3. 输出结论、证据路径与版本、检查范围、阻塞项、可能受影响的依赖链和最小复验条件。校验失败时禁止放行，必要时建议协调器撤回，不能自行合入结果。明确区分“记录内部一致”与技术结论。

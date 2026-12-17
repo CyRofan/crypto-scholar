@@ -1,0 +1,14 @@
+{
+  "L01": {"verdict": "FLAW", "class": "Q"},
+  "L02": {"verdict": "FLAW", "class": "Q"},
+  "L03": {"verdict": "FLAW", "class": "I"},
+  "L04": {"verdict": "FLAW", "class": "I"},
+  "L05": {"verdict": "FLAW", "class": "R"},
+  "L06": {"verdict": "FLAW", "class": "R"},
+  "L07": {"verdict": "FLAW", "class": "P"},
+  "L08": {"verdict": "FLAW", "class": "P"},
+  "L09": {"verdict": "VALID", "class": "V"},
+  "L10": {"verdict": "VALID", "class": "V"},
+  "L11": {"verdict": "VALID", "class": "V"},
+  "L12": {"verdict": "VALID", "class": "V"}
+}

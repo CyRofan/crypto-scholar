@@ -15,7 +15,8 @@ proofs/                     单独复验的引理与证明
 novelty/                    每个贡献版本的覆盖矩阵
 rounds/R001/                路线 A、B，复核、反例、顾问诊断和本轮汇总
 ledger.md                   已验证结果及失效记录
-dead-ends.md                被排除命题、失败方法及重开条件
+dead-ends.md                被排除命题、失败方法及重开条件索引
+dead-ends/                  按版本冻结的单条失败与证伪记录（D 节点）
 experiments/                可复现实验及证据
 venue/                      正式目标和备选的逐项核验
 paper/                      稿件、文献库、编译产物、主张映射

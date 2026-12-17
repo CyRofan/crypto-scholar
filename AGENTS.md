@@ -9,8 +9,8 @@
 | 桌面端入口与角色职责 | [.agents/skills/](.agents/skills/)、[协调器](prompts/orchestrator.md) | [桌面端指南](docs/desktop-setup.md)、[角色协议](docs/research-rounds.md) |
 | 选题与覆盖判定 | [选题规范](docs/topic-selection.md)、[查新规范](docs/novelty-review.md)、[checks.py](tools/checks.py) | `prompts/discovery/`、[覆盖矩阵](templates/novelty-matrix.md)、评分和边界测试 |
 | 命令、日志与恢复 | [harness.py](tools/harness.py)、[workflow.py](tools/workflow.py) | [状态契约](docs/project-state.md)、[命令示例](docs/state-tools.md)、[状态测试](tests/test_harness.py) |
-| 投稿与最终审计 | [投稿规范](docs/publication.md)、`prompts/writing/`、`prompts/review/` | [审计表](templates/manuscript-audit.md)、稿件版本和撤回测试 |
-| 评测与计分 | [复算方法](benchmarks/lattice-novelty-v1/reproduction.md)、[评分程序](benchmarks/lattice-novelty-v1/score.py) | [评测测试](tests/test_lattice_benchmark.py)、归档清单 |
+| 投稿与最终审计 | [投稿规范](docs/publication.md)、[checks.py](tools/checks.py)、`prompts/writing/`、`prompts/review/` | [审计表](templates/manuscript-audit.md)、稿件版本和撤回测试 |
+| 评测与计分 | [复算方法](benchmarks/lattice-novelty-v1/reproduction.md)、[查新评分](benchmarks/lattice-novelty-v1/score.py)、[证明漏洞评分](benchmarks/lattice-proof-v1/score.py) | [评测测试](tests/test_lattice_benchmark.py)、归档清单 |
 
 ## 修改约定
 
@@ -19,7 +19,7 @@
 - 工作流规则放在 `tools/workflow.py`，可独立复用的确定性检查放在 `tools/checks.py`，文件读写和命令解析放在 `tools/harness.py`。修改事件前考虑历史重放。旧记录保留原版本语义，新提交按当前规则校验。变更事件时覆盖成功、拒绝和历史恢复。修改[工具手册](docs/state-tools.md)中的事件示例时，按实际顺序在临时目录验证，避免跳过必须的前置步骤。
 - 研究记录只由协调器通过状态工具写入。先核实 `verify` 和 `status`，以当前 rev 提交事件。不要手改 `STATE.md`、`.harness.json`、锁文件或冻结证据。修订用新版本，引用失效需检查依赖者。维护测试写入临时目录，调用命令时把 `--root` 放在子命令前。
 - 保留用户选题与核心贡献重选环节。独立复核不能由作者自评代替。区分“某条推导不成立”“未检出覆盖”和“已经证明”。真实性判断需要原文或可复核的数学依据。
-- 盲审者只接收指定题面、指令、允许使用的材料和检索权限。排除含交接备注的状态输出。不要传入答案键、历史作答或评测报告。保留原始记录，新增实验使用新版本目录。不要为让检查通过而覆盖旧数据或重算受损证据的摘要。
+- 盲审者只接收指定题面、指令、允许使用的材料和检索权限，优先用 `harness.py pack` 生成剥离交接备注和禁用文件的任务包。排除含交接备注的状态输出。不要传入答案键、历史作答或评测报告。保留原始记录，新增实验使用新版本目录。不要为让检查通过而覆盖旧数据或重算受损证据的摘要。
 
 ## 验收与交付
 
@@ -28,6 +28,7 @@
 ```sh
 python3 -B -m unittest discover -s tests -v
 python3 -B benchmarks/lattice-novelty-v1/score.py
+python3 -B benchmarks/lattice-proof-v1/score.py
 git diff --check
 git diff --cached --check
 git status --short

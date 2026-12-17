@@ -67,7 +67,7 @@
 | [templates/](templates/README.md) | 选题、推导、实验、证据与评审模板 |
 | [tools/](tools/) | 本地状态工具、工作流和确定性检查 |
 | [examples/](examples/research-workflow/README.md) | 可直接交给桌面模型的手工验收案例 |
-| [benchmarks/](benchmarks/lattice-novelty-v1/README.md) | 论文查新评测、原始回答与评分依据 |
+| [benchmarks/](benchmarks/lattice-novelty-v1/README.md) | 论文查新（`lattice-novelty-v1`）与[证明漏洞检出](benchmarks/lattice-proof-v1/README.md)评测、原始回答与评分程序 |
 | [tests/](tests/) | 离线回归测试，研究记录只写入临时目录 |
 
 ## 本地验证与迭代
@@ -77,8 +77,9 @@
 ```sh
 python3 -B -m unittest discover -s tests -v
 python3 -B benchmarks/lattice-novelty-v1/score.py
+python3 -B benchmarks/lattice-proof-v1/score.py
 ```
 
-第一条命令检查程序和文档示例。第二条命令复算已经保存的盲测回答，不会发起新检索。新一轮测试请先读[隔离与复算说明](benchmarks/lattice-novelty-v1/reproduction.md)。维护规则见 [AGENTS.md](AGENTS.md)。
+第一条命令检查程序、状态机和文档示例。第二条命令复算已保存的查新盲测回答，第三条命令核对证明漏洞检出盲测套件，三者均不发起新检索。新一轮查新测试请先读[隔离与复算说明](benchmarks/lattice-novelty-v1/reproduction.md)，证明漏洞盲测见[证明漏洞检出套件](benchmarks/lattice-proof-v1/README.md)。维护规则见 [AGENTS.md](AGENTS.md)。
 
 工具检查文件一致性、依赖关系和已声明的条件。数学证明的有效性、文献检索是否充分，以及投稿政策是否允许当前的 AI 参与方式，都需要另行核查。系统不代为投稿。

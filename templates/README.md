@@ -9,7 +9,7 @@
 | [来源与检索](literature.md) | literature.md 汇总，sources/S01-v1.md 存单条来源 | 检索及查新人员 |
 | [覆盖矩阵](novelty-matrix.md) | novelty/C01-v1.md | 查新审查者 |
 | [轮次记录](research-record.md) | rounds/R001/record.md | 协调器汇总 |
-| [失败记录](dead-ends.md) | dead-ends.md | 顾问 |
+| [失败记录](dead-ends.md) | dead-ends.md 汇总，dead-ends/D01-v1.md 存单条失败记录 | 顾问 |
 | [验证账本](verified-ledger.md) | ledger.md 汇总，proofs/L01-v1.md 存独立引理 | 账本审计员 |
 | [实验报告](experiment-report.md) | experiments/X01/report.md | 实验员与复现者 |
 | [投稿定位](venue-report.md) | venue/target-v1.md | 投稿分析员 |

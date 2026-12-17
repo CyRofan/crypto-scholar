@@ -12,18 +12,22 @@ from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 
-from checks import bound, evidence, fields, novelty, rank, require
-from workflow import PHASE, apply, expected_steps, initial, unresolved
+from checks import (
+    audit_manuscript_files,
+    bound,
+    evidence,
+    fields,
+    lattice,
+    novelty,
+    rank,
+    require,
+    unique,
+)
+from workflow import PHASE, ROLE_PROMPTS, apply, build_pack, expected_steps, initial, unresolved
 
 JOURNAL = ".harness.json"
 VIEW = "STATE.md"
 FORMAT = 1
-
-
-def unique(pairs):
-    obj = dict(pairs)
-    require(len(obj) == len(pairs), "JSON 对象出现重复键")
-    return obj
 
 
 def parse(text):
@@ -64,16 +68,24 @@ def atomic(path, text):
 def locked(root, writing):
     lock = root / ".lock"
     require(lock.is_file() and not lock.is_symlink(), "未初始化或锁文件异常")
-    with lock.open("r+b" if writing else "rb") as stream:
-        if os.name == "nt":
-            import msvcrt
+    if os.name == "nt":
+        import msvcrt
 
-            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK if writing else msvcrt.LK_RLCK, 1)
-        else:
-            import fcntl
+        # Windows msvcrt only provides exclusive byte-range locks; open r+b and unlock explicitly.
+        with lock.open("r+b") as stream:
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
 
+        with lock.open("r+b" if writing else "rb") as stream:
             fcntl.flock(stream, fcntl.LOCK_EX if writing else fcntl.LOCK_SH)
-        yield
+            yield
 
 
 def project(base, name):
@@ -90,7 +102,18 @@ def make(base, name):
     root = project(base, name)
     root.mkdir(parents=True, exist_ok=False)
     (root / ".lock").write_bytes(b"0")
-    for folder in ("topics", "novelty", "rounds", "experiments", "venue", "paper", "reviews"):
+    for folder in (
+        "topics",
+        "sources",
+        "proofs",
+        "dead-ends",
+        "novelty",
+        "rounds",
+        "experiments",
+        "venue",
+        "paper",
+        "reviews",
+    ):
         (root / folder).mkdir()
     head = {"format": FORMAT, "name": name, "created": stamp()}
     journal = {"header": head, "events": [], "tip": checksum(head)}
@@ -303,12 +326,98 @@ def execute(base, name, command, at=None, actions=None):
         return result
 
 
+def pack(base, name, role, *, round_id=None, route=None, target=None, referee_role=None):
+    root = project(base, name)
+    with locked(root, False):
+        j, s, files = load(root)
+        view = root / VIEW
+        require(not view.is_symlink(), "STATE.md 不可为符号链接")
+        issues = inspect(root, files)
+        if not (view.is_file() and view.read_text(encoding="utf-8") == render(j, s)):
+            issues.append("STATE.md 缺失或与日志不一致，核对日志后使用 sync")
+        if issues:
+            return {"ok": False, "project": s["project"], "rev": len(j["events"]), "issues": issues}
+        packet = build_pack(
+            s, role, round_id=round_id, route=route, target=target, referee_role=referee_role
+        )
+        for rel in packet["allowed_files"]:
+            evidence(root, rel)
+        packet.update(ok=True, rev=len(j["events"]))
+        return packet
+
+
+def audit_manuscript(
+    base,
+    name,
+    *,
+    manuscript_id=None,
+    bib_paths=(),
+    log_path=None,
+    claims_map_path=None,
+    forbidden_terms=(),
+):
+    root = project(base, name)
+    with locked(root, False):
+        j, s, files = load(root)
+        view = root / VIEW
+        require(not view.is_symlink(), "STATE.md 不可为符号链接")
+        issues = inspect(root, files)
+        if not (view.is_file() and view.read_text(encoding="utf-8") == render(j, s)):
+            issues.append("STATE.md 缺失或与日志不一致，核对日志后使用 sync")
+        if issues:
+            return {"ok": False, "project": s["project"], "rev": len(j["events"]), "issues": issues}
+        mid = manuscript_id or s["manuscript"]
+        require(mid and mid in s["nodes"] and mid.startswith("M"), "缺少有效稿件版本")
+        node = s["nodes"][mid]
+        require(not node.get("withdrawn"), f"稿件已撤回 {mid}")
+        resolved_log = log_path
+        if resolved_log is None:
+            cand_log = Path(node["source"]).with_suffix(".log").as_posix()
+            if (root / cand_log).is_file():
+                resolved_log = cand_log
+        cmap = None
+        if claims_map_path is not None:
+            evidence(root, claims_map_path)
+            cmap = parse((root / claims_map_path).read_text(encoding="utf-8"))
+        res = audit_manuscript_files(
+            root,
+            node["source"],
+            pdf_path=node["pdf"],
+            bib_paths=bib_paths,
+            log_path=resolved_log,
+            claims_map=cmap,
+            nodes=s["nodes"],
+            forbidden_terms=forbidden_terms,
+        )
+        for dep in node.get("deps", []):
+            if s["nodes"].get(dep, {}).get("withdrawn"):
+                res["issues"].append(f"稿件依赖的主张已撤回: {dep}")
+        res["ok"] = not res["issues"]
+        res.update(project=s["project"], rev=len(j["events"]), manuscript=mid)
+        return res
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path("runs"), help="研究项目父目录")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    validators = {"rank": lambda data: {"topics": rank(data)}, "novelty": novelty, "bound": bound}
-    for cmd in ("init", "status", "verify", "apply", "sync", "list", *validators):
+    validators = {
+        "rank": lambda data: {"topics": rank(data)},
+        "novelty": novelty,
+        "bound": bound,
+        "lattice": lattice,
+    }
+    for cmd in (
+        "init",
+        "status",
+        "verify",
+        "pack",
+        "audit-manuscript",
+        "apply",
+        "sync",
+        "list",
+        *validators,
+    ):
         p = sub.add_parser(cmd)
         if cmd != "list" and cmd not in validators:
             p.add_argument("name")
@@ -316,6 +425,18 @@ def main():
             p.add_argument("--at", type=int, required=True, help="预期检查点编号")
         if cmd == "apply" or cmd in validators:
             p.add_argument("--input", type=Path, help="默认由标准输入接收 JSON")
+        if cmd == "pack":
+            p.add_argument("--role", required=True, choices=sorted(ROLE_PROMPTS))
+            p.add_argument("--round", dest="round_id")
+            p.add_argument("--route")
+            p.add_argument("--target")
+            p.add_argument("--referee-role")
+        if cmd == "audit-manuscript":
+            p.add_argument("--id", dest="manuscript_id")
+            p.add_argument("--bib", action="append", default=[])
+            p.add_argument("--log", dest="log_path")
+            p.add_argument("--claims-map", dest="claims_map_path")
+            p.add_argument("--forbidden-term", action="append", default=[])
     args = parser.parse_args()
     cmd, base = args.cmd, args.root
     if cmd == "apply" or cmd in validators:
@@ -334,6 +455,26 @@ def main():
         }
     if cmd == "init":
         return make(base, args.name)
+    if cmd == "pack":
+        return pack(
+            base,
+            args.name,
+            args.role,
+            round_id=args.round_id,
+            route=args.route,
+            target=args.target,
+            referee_role=args.referee_role,
+        )
+    if cmd == "audit-manuscript":
+        return audit_manuscript(
+            base,
+            args.name,
+            manuscript_id=args.manuscript_id,
+            bib_paths=args.bib,
+            log_path=args.log_path,
+            claims_map_path=args.claims_map_path,
+            forbidden_terms=args.forbidden_term,
+        )
     return execute(base, args.name, cmd, getattr(args, "at", None))
 
 
