@@ -20,7 +20,7 @@
 | 文献导入与检索范围 | [选题规范](docs/topic-selection.md)、[查新规范](docs/novelty-review.md) | [工具手册](docs/state-tools.md)、[导入测试](tests/test_references.py)。本地来源清单不限制公开检索 |
 | 选题与覆盖判定 | [选题规范](docs/topic-selection.md)、[查新规范](docs/novelty-review.md)、[checks.py](tools/checks.py) | `prompts/discovery/`、[覆盖矩阵](templates/novelty-matrix.md)、评分和边界测试 |
 | 命令、日志与恢复 | [harness.py](tools/harness.py)、[workflow.py](tools/workflow.py) | [状态契约](docs/project-state.md)、[命令示例](docs/state-tools.md)、[状态测试](tests/test_harness.py) |
-| 投稿与最终审计 | [投稿规范](docs/publication.md)、[checks.py](tools/checks.py)、`prompts/writing/`、`prompts/review/` | [审计表](templates/manuscript-audit.md)、稿件版本和撤回测试 |
+| 写作、投稿与最终审计 | [投稿规范](docs/publication.md)、[预检](tools/publication.py)、[checks.py](tools/checks.py)、`prompts/writing/`、`prompts/review/` | [审计表](templates/manuscript-audit.md)、稿件版本和撤回测试 |
 | 调度与上下文成本 | [轮次协议](docs/research-rounds.md)、[开销复算](benchmarks/context-cost-v1/README.md) | 调度、任务包或角色文本变更后复算，区分模拟用量与真实科研成本 |
 | 评测与计分 | [复算方法](benchmarks/lattice-novelty-v1/reproduction.md)、[查新评分](benchmarks/lattice-novelty-v1/score.py)、[证明漏洞评分](benchmarks/lattice-proof-v1/score.py) | [评测测试](tests/test_lattice_benchmark.py)、归档清单 |
 
@@ -49,3 +49,5 @@ git status --short
 ```
 
 如改动技能发现机制，另行测试常用客户端的实际加载和一次只读调用。未实测时明确说明。提交前核对暂存清单，排除 `runs/`、未发表手稿、个人路径、访问凭据及缓存。没有用户授权不向外发送材料、推送或投稿。
+
+契约、角色或归档变更可运行 `python3 -B benchmarks/release-v1/accept.py`，按[逐项验收](benchmarks/release-v1/strict-acceptance.md)核对版本兼容与证据范围。编译环境见[预检说明](docs/agent-setup.md#环境预检)。合成检查、独立科研盲评和真实模型用量分别报告。

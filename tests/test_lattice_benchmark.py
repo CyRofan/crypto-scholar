@@ -105,7 +105,7 @@ class LatticeBench(unittest.TestCase):
         lattice_modes = {"ring_ntt", "gaussian", "convolution"}
         crypto_reqs = [row for row in rows if row.get("mode") in crypto_modes]
         lattice_reqs = [row for row in rows if row.get("mode") in lattice_modes]
-        self.assertEqual(len(events), 27)
+        self.assertEqual(len(events), 35)
         self.assertEqual(len(bound_reqs), 2)
         self.assertEqual(len(crypto_reqs), 5)
         self.assertEqual(len(lattice_reqs), 3)
@@ -136,7 +136,7 @@ class LatticeBench(unittest.TestCase):
                         create_files(item)
                 elif isinstance(obj, dict):
                     for k, v in obj.items():
-                        if k in ("file", "source", "pdf") and isinstance(v, str):
+                        if k in ("analysis", "notation", "template", "candidates", "file", "source", "pdf") and isinstance(v, str):
                             target = root / v
                             target.parent.mkdir(parents=True, exist_ok=True)
                             if not target.exists():
@@ -156,11 +156,18 @@ class LatticeBench(unittest.TestCase):
                             create_files(v)
 
             for event in events:
+                if event["op"] == "preflight":
+                    from paper_fixture import paper
+                    paper(root,event,["C01@1"])
+                    create_files({"file":event["edits"]})
+                if event["op"] == "finish":
+                    for k in ("summary","disclosure","policy_review","responses"):
+                        create_files({"file":event[k]})
                 create_files(event)
                 res = harness.execute(base, name, "apply", rev, [event])
                 self.assertTrue(res["ok"])
                 rev = res["rev"]
-            self.assertEqual(rev, 27)
+            self.assertEqual(rev, len(events))
             final = harness.execute(base, name, "verify")
             self.assertTrue(final["ok"])
             self.assertEqual(final["phase"], "待作者审核")

@@ -21,8 +21,8 @@ python3 -B tools/harness.py formal --project demo --file proofs/thm.lean
 - 项目名只传 `demo`，对应 `runs/demo/`。首字符用字母、数字或下划线，可含中文、点和连字符，最长 96 个字符，末尾不能是点。指定其他父目录时把 `--root 父目录` 放在子命令之前，每次保持一致。计划中的 `pack_cmd` 和审计命令按默认目录生成，使用自定义父目录时执行前也要补上 `--root`。旧的纯 Markdown 项目需先核对原始证据，不能直接当作已登记项目。
 - 连续推进时给原 `apply` 命令追加 `--plan`，成功后仅返回同一写锁内的下一步计划与 `evidence` 数量，省去一次独立查询。旧查新记录缺项时返回含 `legacy_coverage` 的原回执，写入已完成，先核查再继续。保持恢复、结束及异常时的独立检查。
 - `verify` 只读重放日志，检查事件、依赖、文件 SHA-256 与 STATE 视图。`ok=true` 表示记录一致。`status` 还返回完整状态。`plan` 返回机器可读的下一步确定性调度计划（含 `stage`、`autonomous_continue`、`human_input_required`、`parallelizable` 和具体 `pack` 命令），供全自动闭环连续推进。
-- `verify` 和 `status` 含交接备注，盲审时仅由协调器检查，再通过只读命令 `pack demo --role <角色> [--round R001] [--route A] [--target 编号] [--referee-role correctness|novelty|fit]` 按角色白名单生成隔离任务包。`pack` 先验项目完整性，返回 `prompt`、`scope`、`domain_guides`、`recommended_tools`、`allowed_files`、`excluded_contexts` 与 `context`（自动按角色注入 `subgoals`、`prover_directives` / `verifier_directives` 与单路线 `brief_file`，隐藏 `note`、兄弟路线未验证简报/草稿及其他审稿意见）。可选角色（共 15 个）：`scout`、`summarizer`、`researcher`、`experimenter`、`proof`、`adversary`、`cross`、`ledger`、`novelty`、`advisor`、`lemma`、`venue`、`writer`、`referee`、`auditor`。
-- `apply demo --at N` 从标准输入或 `--input 路径` 读取单个 JSON 对象或非空数组。N 是刚读到的 rev。整批校验通过才写日志，每个事件使 rev 增加 1。成功后以返回的 rev 为准。不要编造用户选择、补证或继续授权。
+- 状态输出可能含交接备注、评审、提议和材料路径。协调器留存完整输出，盲审只交付对应的 `pack` 包。用 `python3 -B tools/harness.py pack --help` 查询角色和参数。四个 `--referee-role` 取值为 `correctness`、`novelty`、`fit`、`writing`。隔离和任务重试见[轮次协议](research-rounds.md)。
+- `apply demo --at N` 从标准输入或 `--input 路径` 接受单个 JSON 对象或非空数组。N 是当前 rev。整批校验后才写入，每个新增事件使 rev 增加 1。幂等重试以返回的 rev 为准。禁止编造用户选择、补证或继续授权。
 - 日志与 `STATE.md` 分两次写入。命令被中断时，先复查 rev 和已完成步骤，避免重复提交。仅视图有误时用 `python3 -B tools/harness.py sync demo --at N` 重建，原有差异视图会另存备份。日志或证据异常按[恢复流程](project-state.md)处理。
 - `file`、`pdf`、`manuscript.source`、`briefs` 和 `raw` 数组中的文件名均相对于**研究项目目录**。`paths[].source` 填来源编号（如 `S01@1`）。先保存证据再登记。文件须非空，路径不能含隐藏分量、上级跳转、符号链接，也不能指向根目录的 `STATE.md`。Markdown 不能残留模板占位符，JSON 须格式合法且无重复键。
 - 发生冲突、检查失败或输出中断，先重新读取状态。退出码 0 表示命令执行成功（仍需看业务判定），1 表示检查发现不一致，2 表示输入、流程或 I/O 错误。不得通过直接改日志绕过。写入工具只由协调器使用。
@@ -69,6 +69,8 @@ python3 -B tools/harness.py apply demo --at 1 <<'JSON'
 {"op":"register","id":"S01@1","file":"sources/S01-v1.md","deps":[],"location":"原文 URL、修订日期、页码与定理号"}
 JSON
 python3 -B tools/harness.py apply demo --at 2 <<'JSON'
+{"op":"topic_draft","id":"T01@1","title":"同一安全游戏下改进损失","file":"topics/T01-v1.md","author":"scout","perspective":"problem"}
+{"op":"significance","target":"T01@1","confidence":"medium","report":{"file":"value.md","context":"reader-value","independent":true}}
 {"op":"offer","topics":[{"id":"T01@1","title":"同一安全游戏下改进损失","scores":[4,4,3,5,3,4],"novelty":"clear","risk":false,"test":"代入最强界","stop":"已被通用变换覆盖","file":"topics/T01-v1.md","audit":{"file":"novelty/T01-v1.md","context":"novelty-0","independent":true},"scope":"已核对同类方案、一般转换和后续版本，剩余贡献是允许非零错误","paths":[{"kind":"transform","source":"S01@1","locator":"修订本定理 3","mapping":"转换要求完美正确，候选允许小概率错误","result":"blocked","gap":"无法从非零错误推出完美正确性"}]}]}
 JSON
 ```
@@ -76,7 +78,7 @@ JSON
 `scope` 事件用于锁定大方向（`domain`，必填）及可选的更细方向（`focus`）、[领域画像](domain-profiles.md)（`profiles`）、约束（`constraints`）、专项必查项（`checklists`）与用户原话（`user`，必填）。`offer` 后停在“待选择”等用户拍板。收到用户选定后，提交 `select`；**推荐传 `"mode":"autonomous"`**（默认 `max_rounds=12`、`max_routes=4`、`max_revisions=5`，均可按需覆盖；省略 `mode` 时保持历史兼容的 `"supervised"`，即 3 轮、2 路线、2 次返修）。
 
 ```jsonl
-{"op":"select","topic":"T01@1","user":"用户实际选题原话","commitment":"固定游戏 G 和基线 B，改善查询损失","target":"暂定 PKC","mode":"autonomous"}
+{"op":"select","topic":"T01@1","user":"用户实际选题原话","commitment":"固定游戏 G 和基线 B，改善查询损失","core_goals":{"G01":"证明单查询重编程引理"},"target":"暂定 PKC","mode":"autonomous"}
 {"op":"subgoal","id":"G01","title":"证明单查询重编程引理","status":"open"}
 {"op":"issue","id":"Q01","detail":"新发现的修订版是否已经处理非零错误"}
 {"op":"begin","routes":{"A":"C01@1","B":"C02@1"},"briefs":{"A":"rounds/R001/brief-A.md","B":"rounds/R001/brief-B.md"}}
@@ -101,14 +103,14 @@ JSON
 
 - `close` 可选附带 `failure_modes`、`prover_directives` 和 `verifier_directives`；也可随时在研究或暂停阶段用独立 `adapt` 事件增补或替换过程级指令：
   `{"op":"adapt","prover":["..."],"verifier":["..."],"replace":false,"file":"rounds/R001/advisor.md"}`。
-- `subgoal` 用于维护证明子目标 DAG：`status` 限 `open`、`verified`、`blocked`、`superseded`，支持可选 `parent`（自动防循环）、`depends_on`（其他 `G` 编号或已登记节点）与 `note`；仅当提供有效非撤回的 `L`/`C`/`X` 节点作为 `evidence` 时才允许标记 `verified`。若该证据节点后续被 `withdraw`，对应子目标会自动重开为 `open`。
+- `subgoal` 用于维护证明子目标 DAG：`status` 限 `open`、`verified`、`blocked`、`superseded`，支持可选 `parent`（自动防循环）、`depends_on`（其他 `G` 编号或已登记节点）与 `note`；仅当提供有效非撤回的 `L`/`C`/`X` 或文献核验 `S` 节点作为 `evidence` 并附 `locator` 时才允许标记 `verified`。若该证据节点后续被 `withdraw`，对应子目标会自动重开为 `open`。
 - 连续两轮无进展时下一次 `begin` 须附 `diagnosis` 与 `test`。达到 `max_rounds` 安全上限后，仅用户明确继续时发 `{"op":"new-batch","user":"实际原话"}`；材料齐备时可直接写作，无需新批次。
 
 ## 登记证据与撤回
 
 ```jsonl
 {"op":"register","id":"L01@1","file":"proofs/L01-v1.md","deps":["S01@1"],"author":"author-a","from_round":"R001","from_route":"A","verification":{"file":"reviews/L01-v1.md","context":"isolated-1","independent":true}}
-{"op":"subgoal","id":"G01","title":"证明单查询重编程引理","status":"verified","evidence":"L01@1"}
+{"op":"subgoal","id":"G01","title":"证明单查询重编程引理","status":"verified","evidence":"L01@1","locator":"引理 1 证明"}
 {"op":"register","id":"D01@1","file":"dead-ends/D01-v1.md","deps":["S01@1"],"round":"R001","route":"B","category":"method_failed","summary":"直接混合在自适应查询下引入线性损失","reopen_if":"找到无需独立性假设的新混合论证","modes":["adaptive-query"]}
 {"op":"register","id":"X01@1","file":"experiments/X01/report.md","raw":["experiments/X01/data.csv"],"deps":[],"author":"experimenter","reproduction":{"file":"experiments/X01/replay.md","context":"reproducer","independent":true}}
 {"op":"register","id":"C01@1","file":"rounds/R001/A.md","deps":["L01@1"],"round":"R001","route":"A","performance":false,"novelty":{"claim":"C01@1","file":"novelty/C01-v1.md","context":"novelty-c1","independent":true,"decision":"clear","sources":["S01@1"],"layers":{"direct":"原文定位与差异","specialization":"参数代入","transform":"通用转换前提","composition":"组合链断点","residual":"剩余价值"},"scope":"已核对同类方案、一般转换和后续版本，剩余贡献是允许非零错误","paths":[{"kind":"transform","source":"S01@1","locator":"修订本定理 3","mapping":"转换要求完美正确，候选允许小概率错误","result":"blocked","gap":"无法从非零错误推出完美正确性"}]}}
@@ -122,22 +124,30 @@ JSON
 
 ## 从主张到待作者审核
 
+本页事件示例的最后一段走内部报告路径。使用[外投案例](../benchmarks/release-v1/publication_paths.py)核对外投专用字段，并阅读[投稿规范](publication.md)。示例中的独立意见和通过标记仅用于临时测试。
+
 ```jsonl
-{"op":"write","claims":["C01@1"],"target":"具体届次或期刊栏目","file":"venue/target-v1.md"}
+{"op":"significance","target":"C01@1","confidence":"medium","report":{"file":"claim-value.md","context":"claim-value","independent":true}}
+{"op":"venue_lock","claims":["C01@1"],"version":"v1","policy":{"kind":"internal","identity":"Internal report","stage":"draft","track":"research","deadline":"rolling","rules":{"fallback":"无已核外部目标"},"pages":12,"class":"article","sections":[],"anonymous":true},"file":"venue/target-v1.md","template":"venue/template.md","candidates":"venue/options.md","author":"analyst","report":{"file":"venue/check.md","independent":true,"context":"policy"}}
+{"op":"outline","version":"o1","venue":"v1","author":"designer","file":"outline.md","analysis":"style.md","notation":"notation.md","sections":[{"title":"Introduction","pages":2,"claims":["C01@1"],"required":true,"rules":["fallback"]}]}
+{"op":"outline_review","version":"o1","approved":true,"report":{"file":"outline-review.md","independent":true,"context":"reader"}}
+{"op":"write","outline":"o1","venue":"v1","claims":["C01@1"],"target":"Internal report","file":"venue/target-v1.md"}
+{"op":"preflight","edits":"edits.md","id":"M01@1","author":"writer","editor":"editor","pdf":"paper/v1/main.pdf","source":"paper/v1/main.tex","log":"paper/v1/main.log","mapping":"paper/v1/claims.json","visual":{"file":"visual.md","context":"viewer","independent":true}}
 {"op":"manuscript","id":"M01@1","author":"writer","pdf":"paper/v1/main.pdf","source":"paper/v1/main.tex"}
 {"op":"review","id":"M01@1","role":"correctness","cleared":true,"report":{"file":"reviews/v1/correctness.md","context":"referee-1","independent":true}}
 {"op":"review","id":"M01@1","role":"novelty","cleared":true,"report":{"file":"reviews/v1/novelty.md","context":"referee-2","independent":true}}
 {"op":"review","id":"M01@1","role":"fit","cleared":true,"report":{"file":"reviews/v1/fit.md","context":"referee-3","independent":true}}
-{"op":"finish","id":"M01@1","checks":{"novelty":true,"policy":true,"disclosure":true,"anonymous":true,"compiled":true,"citations":true,"reproduction":true,"responses":true,"packages":true},"report":{"file":"reviews/v1/final.md","context":"auditor","independent":true}}
+{"op":"review","id":"M01@1","role":"writing","cleared":true,"report":{"file":"reviews/v1/writing.md","context":"referee-4","independent":true}}
+{"op":"finish","summary":"summary.md","responses":"responses.md","policy_review":"policy.md","disclosure":"ai.md","assessment":{"technical":"条件证明","novelty":"限检索范围","experiments":"未部署","formal":"无","risks":["参数待核"]},"id":"M01@1","checks":{"novelty":true,"policy":true,"disclosure":true,"anonymous":true,"compiled":true,"citations":true,"reproduction":true,"responses":true,"packages":true},"report":{"file":"reviews/v1/final.md","context":"auditor","independent":true}}
 ```
 
-定稿审计前先运行 `python3 -B tools/harness.py audit-manuscript demo [--id M01@1] [--bib ...] [--log ...] [--claims-map ...] [--forbidden-term ...]`。传入 `--claims-map` 时工具除校验每个标签和节点有效外，还会核实稿件绑定的全部 `writing.claims` 均已在映射表中覆盖，防止写稿时漏证或静默缩水。
+冻结后用 `audit-manuscript` 配合 `--id`、`--claims-map` 和实际 `--log` 做专项扫描。仅在传入主张表时检查标签与核心主张的映射覆盖。未放行的 `review` 附 `issues`，逐项记录 `id`、`location`、`severity`（major 或 minor）和 `resolution`。正确性或创新性问题按研究缺口处理。
 
 | 操作 | 事件示例与约束 |
 |---|---|
 | 交接 | `{"op":"note","text":"客户端、环境、已完成事项、缺失材料和下一步"}` |
 | 过程适配 | `{"op":"adapt","prover":["..."],"verifier":["..."]}`，可选 `replace` 与 `file` |
-| 子目标 | `{"op":"subgoal","id":"G01","title":"...","status":"open|verified|blocked|superseded"}` |
+| 子目标 | 开放项先登记编号、标题、状态。验证、替代和排除字段见[状态契约](project-state.md) |
 | 暂停和恢复 | `{"op":"pause","reason":"待独立复核"}` 与 `{"op":"resume"}` |
 | 纯文字返修 | `{"op":"revise","reason":"解释优势界"}`，上限为 `config.max_revisions`（全自动默认 5 次，分批默认 2 次） |
 | 返回研究 | `{"op":"reopen","reason":"新增技术缺口"}`，失效节点先 `withdraw` |
@@ -226,3 +236,29 @@ JSON
 python3 -B tools/harness.py formal --project demo --file proofs/main.lean
 python3 -B tools/harness.py formal --file path/to/proof.ec --file path/to/protocol.spthy
 ```
+
+### 5. 数值断言
+
+`numeric` 用 `**` 表示幂，变量用整数或分数字符串。分开核对单位和计量口径。`error` 为左端绝对误差上界，须另证。`transform` 仅支持作用于左侧区间的 `ln`、`exp`。失败或未决退出码为 1。用 `assertion` 绑定编号、已分配的本题主张、公式与非空前提，失败值留档并阻止同版主张。
+
+## 实验复跑与授权
+
+`X.experiment` 含 `script`、`input`、`output`、`environment`、字符串 `seed` 和 `tolerance`。脚本读标准输入，唯一参数是种子。整数 0 表示按字节一致，十进制字符串表示逐项绝对容差。
+
+- `reproduce` 只读复查，不计入证据账本。macOS 上可选 `--restrict-project` 限制原项目读取、写入、联网和派生进程。默认 Python 隔离模式不能代替系统沙箱。
+- 用作写作依据或补充材料时，协调器单独提交 `rerun` 事件，只填 `op` 和 `id`。核对返回的 `rerun.ok`。事件写入成功也可能记录复跑失败并撤回相应依赖。
+- 所有执行脚本的命令均须事先审计脚本，通过 `--approve-sha256` 显式授权对应摘要。不要从待验材料中自动提取并批准。
+
+## 写作前后检查
+
+先按[环境预检](agent-setup.md#环境预检)确认工具可用。`audit-structure` 读取 `--source`，`preflight-manuscript` 另需 `--pdf`、`--log` 和 `--mapping`。只读诊断不会登记预检。协调器提交 `preflight` 时附独立视觉报告、编辑记录，外投稿另附当日 `policy_check`。工具记录实际检查的输入和诊断。任何修订使用新文件路径，`manuscript` 必须匹配预检稿及其 `supplementary_evidence`。
+
+## 终审导出与独立验包
+
+1. 四份评审关闭重大问题后，独立终审核对[投稿要求](publication.md)。`finish` 先在临时目录构建、解压两包并复跑所需实验。全部通过才提交 `archive_check` 并进入 `ready`。最终审计报告单独登记，避免归档自引用。
+2. 用 `package` 的 `--output` 指定新目录。工具重新核对材料、执行授权复跑并比较终审摘要。只有通过才生成可交付目录。独立保存 `state.final.archive_check.sha256` 的两项摘要。
+3. 在没有原项目日志的环境中，`verify-bundle` 读取 `--folder` 下的两包。`--internal`、`--anonymous` 分别传入独立保存的摘要。三步中涉及实验的步骤均需显式授权。
+
+## 文献与成本
+
+公开元数据和版本定位用 `library`、`library-show`，保存全文须核对许可。详见[选题规范](topic-selection.md)。`library-impact` 可重复使用 `--also` 只读检查额外指定项目。`metrics` 分开报告质量记录和任务用量，未登记的值保持未知。

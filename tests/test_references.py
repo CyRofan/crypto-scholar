@@ -56,7 +56,7 @@ class ReferenceInputs(unittest.TestCase):
         # Simulate the coordinator selecting only the relevant paper.
         plan = self.cli("apply", "auto", "--at", "0", "--plan", "--reference",
                         discovery["candidates"][0], data=self.scope)
-        self.assertEqual([task["role"] for task in plan["tasks"]], ["scout", "novelty"])
+        self.assertEqual([task["role"] for task in plan["tasks"]], ["scout"]*4 + ["significance", "novelty"])
         pack = self.cli("pack", "auto", "--role", "scout")
         self.assertEqual(len(pack["allowed_files"]), 1)
         self.assertNotIn("b.txt", str(pack))

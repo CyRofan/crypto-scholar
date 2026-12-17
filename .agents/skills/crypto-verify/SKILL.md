@@ -12,5 +12,5 @@ description: 对 CryptoScholar 密码学研究进行专项只读验证，包括�
    - 查新用[五层审查](../../../prompts/discovery/novelty-reviewer.md)。给出定理版本、前提映射、资源损失与剩余命题。用 `novelty` 核对字段，用 `bound` 检查适用的非负线性/分支界，禁止把系数比较当作实际归约证明。
    - 技术复核用[单稿](../../../prompts/verification/proof-verifier.md)、[反例](../../../prompts/verification/counterexample-reviewer.md)或[横向复核](../../../prompts/verification/cross-reviewer.md)。执行[通用验证规范](../../../docs/cryptography-verification.md)与对应[领域画像](../../../docs/domain-profiles.md)（格密码方向一并核对[格密码专项规范](../../../docs/lattice-cryptography.md)），必要时用 `bound`、`crypto`（`field_group`、`birthday`、`soundness`、`renyi`、`game_hop` 含 QROM O2H 与具体参数平凡化检查）、`lattice`（环/NTT、高斯、卷积）或 `formal`（Lean 4/EasyCrypt/CryptoVerif/ProVerif/Tamarin 占位与公理扫描）复算。
    - 复现实验用[实验员](../../../prompts/research/experimenter.md)。只在授权范围内用临时目录重算，不改项目证据。无重跑条件则列出限制。
-   - 模拟审稿按[三种审稿角色](../../../prompts/review/referee.md)在可用的独立上下文分别进行。单一指定角色只做该项。成稿检查按[审计清单](../../../prompts/review/manuscript-auditor.md)，先用 `audit-manuscript` 做 LaTeX 引用、匿名、日志与主主张映射全覆盖扫描，如涉形式化再运行 `formal`。
+   - 模拟审稿按[四种审稿角色](../../../prompts/review/referee.md)在可用的独立上下文分别进行。单一指定角色只做该项。成稿检查按[审计清单](../../../prompts/review/manuscript-auditor.md)，先用 `audit-manuscript` 做 LaTeX 引用、匿名、日志与核心主张映射扫描（须提供 `--claims-map`），如涉形式化再运行 `formal`。
 3. 输出结论、证据路径与版本、检查范围、阻塞项、可能受影响的依赖链和最小复验条件。校验失败时禁止放行，必要时建议协调器撤回，不能自行合入结果。明确区分“记录内部一致”与技术结论。

@@ -18,3 +18,7 @@
 | [审稿意见](referee-report.md) | reviews/v1/correctness.md 等，回应另存 | 独立审稿者 |
 
 同一项目的公共文件由协调器统一合并。目录约定和版本规则见[知识管理](../docs/project-state.md)。
+
+## 论文内容骨架
+
+按[章节设计](../docs/paper-structure.md)选择[构造](papers/construction.tex)、[安全证明](papers/security-proof.tex)、[密码分析](papers/cryptanalysis.tex)、[理论结果](papers/theoretical-result.tex)、[实现](papers/implementation.tex)或[综述](papers/survey.tex)。只取章节结构，文档类、版式和必需声明以已核目标为准。

@@ -44,3 +44,10 @@
 ## 课题边界
 
 将“针对固定安全定义，减少归约损失”缩小到某个有意义的参数区间通常可以保留原题，须解释剩余价值。若改为牺牲原安全定义换取短密文，或把理论改进换成纯实现优化，需重新征求选题。不能通过换基线掩盖原目标失败。
+
+## 研究地图
+按问题、构造、理论和工程分派独立 scout，记录覆盖与遗漏。宽方向先探索 10–20 个想法，低成本排除后留 5–8 个查新，允许空集。先 topic_draft 冻结纯题面，再独立 novelty 与 significance，回评后 offer。最多三个稳健题和一个高风险题。增批保留版本及展示顺序，优先遗漏方向。主张稳定后重新独立评估价值。
+
+四类 scout 的 target 为 problem、construction、theory 和 engineering，按用户范围裁剪并记录遗漏。公开库可用 library-show --alias 查看各版定位和双向引用。library-impact 指定项目及 --alias、--version，按旧版摘要列受影响的证据链，只读且不自动撤回。library-cache 只接受与已登记摘要一致、明确允许保存的公开本地文件，需要 --source、--alias、--version 和 --licensed。不得自动推定许可。
+
+研究范围需要裁剪或换批时提交 research_map，按 version 冻结地图文件。axes 与 omitted 合起来须覆盖四类视角。空集附 empty_reason。plan.discovery 显示未覆盖方向及跨批次规范化同名提示；同名不同题需在 topic_draft.distinction 说明差异。相似但不同名的语义覆盖仍由独立查新判断。仅以当前 display 的实际顺序向用户展示，历史 offers 不自动恢复为可选项。

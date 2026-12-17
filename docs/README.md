@@ -9,7 +9,8 @@
 | 选择课题 | [选题评分](topic-selection.md) · [文献查新](novelty-review.md) · [领域画像](domain-profiles.md) | 如何在用户指定方向下选题，最强已有结果能否推出候选命题？ |
 | 研究与验证 | [多代理研究轮次](research-rounds.md) · [通用验证规范](cryptography-verification.md) · [格密码专项](lattice-cryptography.md) | 证明、攻击、参数和实验的证据是否充分？ |
 | 中断与恢复 | [知识与项目状态](project-state.md) · [工具手册](state-tools.md) | 哪些材料仍有效，方向边界和剩余预算是多少？ |
+| 写作与审稿 | [目标与政策](publication.md) · [学术写作](academic-writing.md) · [章节结构](paper-structure.md) · [数学表达](mathematical-writing.md) | 如何从主张、目标和大纲进入写作与四审？ |
+| 交付与验收 | [本地工具](state-tools.md#终审导出与独立验包) · [逐项验收](../benchmarks/release-v1/strict-acceptance.md) · [复算步骤](../benchmarks/release-v1/README.md) | 交付包如何复验？哪些结论还需要独立判断？ |
 | 评估协作成本 | [调度与开销复算](../benchmarks/context-cost-v1/README.md) | 如何区分任务次数、工具输出与整篇论文的总消耗？ |
-| 准备投稿 | [论文与投稿规范](publication.md) | 如何确定目标、审稿和检查成稿？ |
 
 [项目首页](../README.md) · [协调器提示词](../prompts/orchestrator.md) · [模板索引](../templates/README.md)

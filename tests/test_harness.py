@@ -681,7 +681,7 @@ class Checks(unittest.TestCase):
             # Manuscript audit catches TBD/[citation needed] and missing required_claims in claims_map.
             (root / "paper.tex").write_text(
                 "\\documentclass{article}\n\\author{Anonymous}\n\\begin{document}\n"
-                "\\section{Main}\\label{thm:c1}\nResult [citation needed].\n\\end{document}\n",
+                "\\section{Introduction}\\label{thm:c1}\nResult [citation needed].\n\\end{document}\n",
                 encoding="utf-8",
             )
             m_res = audit_manuscript_files(
@@ -713,14 +713,14 @@ class Project(unittest.TestCase):
         if not file.exists():
             file.write_text(("%PDF-1.4\n" if path.endswith(".pdf") else "") + "合成 " + path)
 
-    def commit(self, *actions):
+    def commit(self, *actions, approved=()):
         def prepare(obj):
             if isinstance(obj, list):
                 for item in obj:
                     prepare(item)
             if isinstance(obj, dict):
                 for k, v in obj.items():
-                    if k in ("file", "source", "pdf"):
+                    if isinstance(v, str) and k in ("analysis", "notation", "template", "candidates", "file", "source", "pdf"):
                         self.put(v)
                     elif k == "raw":
                         for path in v:
@@ -728,8 +728,56 @@ class Project(unittest.TestCase):
                     else:
                         prepare(v)
 
+        expanded = []
+        for a in actions:
+            if a["op"] == "subgoal" and a.get("status")=="verified" and "locator" not in a:
+                a = dict(a,locator="synthetic section 1")
+            if a["op"] == "offer":
+                for item in a["topics"]:
+                    key = item["id"]
+                    if key not in self.read()["state"].get("drafts",{}):
+                        expanded.append(dict(op="topic_draft",id=key,title=item["title"],file=item["file"],
+                                             author="scout",perspective="problem"))
+                        expanded.append(dict(op="significance",target=key,report=report("value-"+key),
+                                             confidence="medium"))
+            if a["op"] == "review" and not a["cleared"] and "issues" not in a:
+                a = dict(a,issues=[dict(id="I1",location="p1",severity="major",resolution="")])
+            if a["op"] == "write" and "venue" not in a:
+                for key in a["claims"]:
+                    if key not in self.read()["state"].get("significance",{}):
+                        expanded.append(dict(op="significance",target=key,report=report("value-"+key),
+                                             confidence="medium"))
+                v = str(self.rev)
+                policy = dict(kind="internal", identity=a["target"], track="report", stage="draft",
+                              deadline="rolling", rules=dict(fallback="no venue"), pages=12,
+                              sections=[], anonymous=True, **{"class": "article"})
+                expanded.append(dict(op="venue_lock", version=v, policy=policy, file=a["file"],
+                                     claims=a["claims"], template="template.md", candidates="options.md",
+                                     author="analyst", report=report("policy-"+v)))
+                expanded.append(dict(op="outline", version=v, venue=v, author="designer", file="outline.md",
+                                     analysis="style.md", notation="notation.md", sections=[
+                                         dict(title="Introduction", pages=2, claims=a["claims"],
+                                              required=True, rules=["fallback"])]))
+                expanded.append(dict(op="outline_review", version=v, approved=True, report=report("reader-"+v)))
+                a = dict(a, venue=v, outline=v)
+            if a["op"] == "manuscript":
+                from paper_fixture import paper
+                pre = dict(a, op="preflight", log=str(Path(a["source"]).with_suffix(".log")),
+                           mapping=a["source"]+".json", editor="editor", visual=report("visual-"+a["id"]))
+                paper(self.root,pre,self.read()["state"]["writing"]["claims"])
+                pre["edits"]="edits-"+a["id"]+".md"
+                self.put(pre["edits"])
+                expanded.append(pre)
+            if a["op"] == "finish":
+                a = dict(a, assessment=dict(technical="conditional", novelty="limited", experiments="none",
+                                             formal="none", risks=["synthetic"]), summary="summary.md",
+                         disclosure="disclosure.md", policy_review="policy.md", responses="responses.md")
+                for k in ("summary","disclosure","policy_review","responses"):
+                    self.put(a[k])
+            expanded.append(a)
+        actions = expanded
         prepare(list(actions))
-        result = harness.execute(self.base, self.name, "apply", self.rev, list(actions))
+        result = harness.execute(self.base, self.name, "apply", self.rev, list(actions),approved=approved)
         self.rev = result["rev"]
         return result
 
@@ -782,6 +830,7 @@ class Project(unittest.TestCase):
             "route": "A",
             "novelty": audit(),
             "performance": False,
+            "covers": [self.read()["state"]["selection"]["commitment"]],
         }
 
     def sources(self):
@@ -965,7 +1014,7 @@ class Project(unittest.TestCase):
             packet = harness.pack(self.base, self.name, role, route="A")
             self.assertEqual(packet["context"]["dependency_files"],
                              {"L03@2": "lemma.md", "S01@1": "source.md"})
-            self.assertIn("unrelated.md", packet["allowed_files"])
+            self.assertNotIn("unrelated.md", packet["allowed_files"])
         self.commit(step("A.proof"), step("A.adversary"), step("cross"))
         self.assertEqual(roles(), ["ledger", "novelty"])
         self.commit({"op": "close", "file": "closed.md", "progress": True})
@@ -973,9 +1022,8 @@ class Project(unittest.TestCase):
         self.commit(self.claim())
         self.assertTrue(self.read("verify")["ok"])
         self.commit({"op": "withdraw", "id": "S01@1", "reason": "更正"})
-        packet = harness.pack(self.base, self.name, "proof", round_id="R001", route="A")
-        self.assertEqual(packet["context"]["withdrawn_deps"], ["L03@2"])
-        self.assertNotIn("lemma.md", packet["allowed_files"])
+        with self.assertRaisesRegex(ValueError,"必要依赖已撤回"):
+            harness.pack(self.base,self.name,"proof",round_id="R001",route="A")
         self.assertIn("withdrawn", self.read()["state"]["nodes"]["C01@1"])
 
     def test_three_rounds_and_stall(self):
@@ -1047,6 +1095,7 @@ class Project(unittest.TestCase):
         self.reject(dict(finish, checks=dict(finish["checks"], disclosure=False)))
         self.commit(finish)
         self.assertEqual(self.read()["phase"], "待作者审核")
+        self.assertEqual(harness.package(self.base,self.name,self.base/"export")["eligibility"],"internal-only")
         self.commit({"op": "withdraw", "id": "S01@1", "reason": "勘误"})
         result = self.read()
         self.assertEqual(result["phase"], "研究")
@@ -1722,7 +1771,7 @@ class Project(unittest.TestCase):
         self.put("proofs/candidate.md")
         p_lem = harness.pack(self.base, self.name, "lemma", target="proofs/candidate.md")
         self.assertIn("proofs/candidate.md", p_lem["allowed_files"])
-        self.assertIn("source.md", p_lem["allowed_files"])
+        self.assertNotIn("source.md", p_lem["allowed_files"])
         # CLI pack returns 0 when valid and 1 when STATE.md is corrupted.
         cli = subprocess.run(
             [
@@ -1774,7 +1823,7 @@ class Project(unittest.TestCase):
             "\\documentclass{article}\n"
             "\\author{Anonymous}\n"
             "\\begin{document}\n"
-            "\\section{Intro}\\label{sec:intro}\n"
+            "\\section{Introduction}\\label{sec:intro}\n"
             "See Section~\\ref{sec:intro} and \\cite{reg05}.\n"
             "\\begin{theorem}\\label{thm:main}Result.\\end{theorem}\n"
             "\\bibliography{refs}\n"
@@ -1826,15 +1875,9 @@ class Project(unittest.TestCase):
         (self.root / "paper" / "v2" / "claims.json").write_text(
             json.dumps([{"node": "C01@1", "label": "thm:missing"}]), encoding="utf-8"
         )
-        self.commit(
-            {
-                "op": "manuscript",
-                "id": "M01@2",
-                "author": "writer",
-                "pdf": "paper/v2/main.pdf",
-                "source": "paper/v2/main.tex",
-            }
-        )
+        self.reject(dict(op="preflight", id="M01@2", author="writer", editor="editor",
+                         visual=report("visual"), source="paper/v2/main.tex", pdf="paper/v2/main.pdf",
+                         log="paper/v2/main.log", mapping="paper/v2/claims.json"))
         cli = subprocess.run(
             [
                 sys.executable,
@@ -1842,9 +1885,10 @@ class Project(unittest.TestCase):
                 str(ROOT / "tools/harness.py"),
                 "--root",
                 str(self.base),
-                "audit-manuscript",
+                "preflight-manuscript",
                 self.name,
-                "--claims-map",
+                "--source", "paper/v2/main.tex", "--pdf", "paper/v2/main.pdf",
+                "--log", "paper/v2/main.log", "--mapping",
                 "paper/v2/claims.json",
                 "--forbidden-term",
                 "SecretLab",
@@ -2024,6 +2068,7 @@ class Project(unittest.TestCase):
                 "topic": "T01@1",
                 "user": "选定 T01@1，其余全自动跑完",
                 "commitment": "给出 QROM 下无平方根退化的具体紧致界",
+                "core_goals": {"G01":"单查询重编程引理","G02":"多查询 Rényi 合成"},
                 "target": "CRYPTO",
                 "mode": "autonomous",
             }
@@ -2239,8 +2284,10 @@ class Project(unittest.TestCase):
             {"op": "subgoal", "id": "G01", "title": "单查询重编程引理", "status": "verified", "evidence": "L01@2"},
             {"op": "subgoal", "id": "G02", "title": "多查询 Rényi 合成", "status": "verified", "parent": "G01", "evidence": "C01@1"},
         )
+        self.assertEqual(harness.plan(self.base,self.name)["stage"], "significance")
+        self.commit(dict(op="significance",target="C01@1",report=report("value-C01"),confidence="high"))
         pl_write = harness.plan(self.base, self.name)
-        self.assertEqual(pl_write["stage"], "ready_to_write")
+        self.assertEqual(pl_write["stage"], "venue_selection")
         self.assertTrue(pl_write["autonomous_continue"])
         p_venue = harness.pack(self.base, self.name, "venue")
         self.assertTrue(p_venue["ok"])
@@ -2258,7 +2305,7 @@ class Project(unittest.TestCase):
             tex_p = self.root / f"paper/v{rev_i}/main.tex"
             tex_p.parent.mkdir(parents=True, exist_ok=True)
             tex_p.write_text(
-                "\\documentclass{article}\n\\author{Anonymous}\n\\begin{document}\n\\section{Main}\\label{thm:main}\n\\end{document}\n",
+                "\\documentclass{article}\n\\author{Anonymous}\n\\begin{document}\n\\section{Introduction}\\label{thm:main}\n\\end{document}\n",
                 encoding="utf-8",
             )
             self.commit(
@@ -2273,7 +2320,7 @@ class Project(unittest.TestCase):
             pl_rev = harness.plan(self.base, self.name)
             self.assertEqual(pl_rev["stage"], "blind_review")
             self.assertTrue(pl_rev["parallelizable"])
-            self.assertEqual(len(pl_rev["tasks"]), 3)
+            self.assertEqual(len(pl_rev["tasks"]), 4)
             for idx, rrole in enumerate(REFEREES, 1):
                 rfile = f"reviews/v{rev_i}/{rrole}.md"
                 self.put(rfile)

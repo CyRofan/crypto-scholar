@@ -9,7 +9,7 @@ from pathlib import Path
 
 WEIGHTS = (25, 20, 20, 15, 10, 10)
 LAYERS = ("direct", "specialization", "transform", "composition", "residual")
-REFEREES = ("correctness", "novelty", "fit")
+REFEREES = ("correctness", "novelty", "fit", "writing")
 DOMAIN_PROFILES = (
     "lattice",
     "public-key",
@@ -1820,6 +1820,8 @@ def audit_manuscript_files(
     nodes=None,
     required_claims=(),
     forbidden_terms=(),
+    anonymous=True,
+    public_links=(),
 ):
     """Static checks for LaTeX citations/labels, anonymity leaks, PDF Info metadata, logs, and claim maps."""
     root_resolved = root.resolve()
@@ -1896,13 +1898,13 @@ def audit_manuscript_files(
             rel_bib = (tex_dir / cand).as_posix()
             if (root_resolved / rel_bib).is_file() and rel_bib not in discovered_bibs:
                 discovered_bibs.append(rel_bib)
-    bib_keys = set()
+    bib_keys = set(_extract_braced(all_clean, "bibitem"))
     for bpath in discovered_bibs:
         evidence(root_resolved, bpath)
         checked.append(bpath)
         btext = (root_resolved / bpath).read_text(encoding="utf-8")
         bib_keys.update(re.findall(r"@\w+\s*\{\s*([^,\s]+)\s*,", btext))
-    if cited and discovered_bibs:
+    if cited and (discovered_bibs or bib_keys):
         missing_cites = sorted(cited - bib_keys)
         if missing_cites:
             issues.append("存在未在 BibTeX 中定义的引用键: " + ", ".join(missing_cites))
@@ -1910,18 +1912,18 @@ def audit_manuscript_files(
         if unused_bib:
             warnings.append(f"BibTeX 中有 {len(unused_bib)} 条未被正文明示引用的条目")
     elif cited and not discovered_bibs:
-        warnings.append("正文包含 \\cite 引用但未提供或发现 .bib 文件，无法核对文献键")
+        issues.append("正文包含 \\cite 引用但未提供或发现 .bib 文件，无法核对文献键")
 
     # 4. Anonymity and internal-leakage scan.
     for author_val in _extract_braced(all_clean, "author"):
         stripped = re.sub(r"\s+", " ", author_val).strip()
-        if stripped and not re.fullmatch(
+        if anonymous and stripped and not re.fullmatch(
             r"(?:anonymous(?:\s+author(?:s)?)?|\\empty|\\relax)", stripped, re.IGNORECASE
         ):
             issues.append(f"疑似非匿名 \\author 字段: {stripped[:80]}")
     for cmd in ("thanks", "institute", "email"):
         vals = [v.strip() for v in _extract_braced(all_clean, cmd) if v.strip()]
-        if vals:
+        if anonymous and vals:
             issues.append(f"正文包含可能泄露身份的 \\{cmd} 字段")
     leak_patterns = [
         (r"(?:/Users/|/home/|C:\\Users\\)", "源码包含本机绝对路径"),
@@ -1929,7 +1931,13 @@ def audit_manuscript_files(
         (r"https?://(?:www\.)?(?:github|gitlab)\.com/[A-Za-z0-9_.-]+", "源码包含可能暴露作者身份的代码仓库链接"),
     ]
     for pat, msg in leak_patterns:
-        if re.search(pat, all_clean):
+        if "代码仓库" in msg:
+            if not anonymous:
+                continue
+            links = re.findall(r"https?://(?:www\.)?(?:github|gitlab)\.com/[A-Za-z0-9_.-]+(?:/[^\s{}]*)?",all_raw)
+            if all(link in public_links for link in links):
+                continue
+        if re.search(pat,all_raw):
             issues.append(msg)
     for term in forbidden_terms:
         t = string(term, "forbidden_term")
@@ -1945,7 +1953,7 @@ def audit_manuscript_files(
         for meta_key in ("Author", "Creator"):
             for m in re.finditer(rf"/{meta_key}\s*\(([^)]*)\)", pdf_latin):
                 val = m.group(1).strip()
-                if meta_key == "Author" and val and not re.fullmatch(r"anonymous", val, re.IGNORECASE):
+                if anonymous and meta_key == "Author" and val and not re.fullmatch(r"anonymous", val, re.IGNORECASE):
                     issues.append(f"PDF 元数据 /Author 非空: {val[:80]}")
                 for term in forbidden_terms:
                     if term.lower() in val.lower():
@@ -2007,3 +2015,297 @@ def audit_manuscript_files(
         },
         "scope": "静态扫描源码交叉引用、文献键、匿名泄露、明文 PDF 元数据与编译日志；不替代人工阅读 PDF 版面与数学正确性复核",
     }
+
+
+def numeric(data):
+    """Exact rational expressions. The optional error bounds the left side."""
+    import ast
+    from fractions import Fraction
+    import operator
+
+    fields(
+        data,
+        "left right comparison variables unit reference_unit locator domain rounding origin",
+        "error transform basis reference_basis",
+    )
+    for k in ("unit", "reference_unit", "locator", "domain", "rounding", "origin"):
+        string(data[k], k)
+    require(data["unit"] == data["reference_unit"], "口径不同，请先显式转换")
+    if "basis" in data or "reference_basis" in data:
+        require(
+            string(data.get("basis"), "basis") == string(data.get("reference_basis"), "reference_basis"),
+            "成本或测量口径不一致",
+        )
+    ops = {
+        ast.Add: operator.add,
+        ast.Sub: operator.sub,
+        ast.Mult: operator.mul,
+        ast.Div: operator.truediv,
+        ast.Pow: operator.pow,
+    }
+    variables = data["variables"]
+    require(isinstance(variables, dict) and len(variables) <= 32, "变量过多")
+
+    def evaluate(expr):
+        require(len(string(expr, "expression")) <= 512, "表达式过长")
+        try:
+            tree = ast.parse(expr, mode="eval")
+        except SyntaxError as exc:
+            raise ValueError("表达式语法错误") from exc
+        require(len(list(ast.walk(tree))) <= 128, "表达式过大")
+
+        def visit(n):
+            if isinstance(n, ast.Constant) and type(n.value) is int:
+                v = Fraction(n.value)
+            elif isinstance(n, ast.Name) and n.id in variables:
+                raw = str(variables[n.id])
+                require(re.fullmatch(r"-?[0-9]{1,120}(/[1-9][0-9]{0,119})?", raw), "需要整数或分数")
+                v = Fraction(raw)
+            elif isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub):
+                v = -visit(n.operand)
+            elif isinstance(n, ast.BinOp) and type(n.op) in ops:
+                a, b = visit(n.left), visit(n.right)
+                if isinstance(n.op, ast.Pow):
+                    require(b.denominator == 1 and abs(b) <= 256, "指数越界")
+                try:
+                    v = ops[type(n.op)](a, b)
+                except ZeroDivisionError as exc:
+                    raise ValueError("零分母") from exc
+            else:
+                raise ValueError("不支持的表达式")
+            require(max(v.numerator.bit_length(), v.denominator.bit_length()) <= 4096, "数值越界")
+            return v
+
+        return visit(tree.body)
+
+    x, y, err = map(evaluate, (data["left"], data["right"], data.get("error", "0")))
+    require(err >= 0, "误差为负")
+    cmp = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
+    require(data["comparison"] in cmp, "不支持的比较")
+    lo, hi = x - err, x + err
+    if "transform" in data:
+        from decimal import Context, Decimal, ROUND_FLOOR, ROUND_CEILING
+
+        function = data["transform"]
+        require(function in ("ln", "exp"), "超越函数未支持")
+        require(
+            (function == "ln" and lo > 0) or (function == "exp" and -1000 <= lo <= hi <= 1000),
+            "超越函数域或大小超限",
+        )
+
+        def outward(q, upper):
+            ctx = Context(prec=80, rounding=ROUND_CEILING if upper else ROUND_FLOOR)
+            arg = ctx.divide(Decimal(q.numerator), Decimal(q.denominator))
+            # Decimal ln/exp round to nearest. Enclose with the adjacent representable values.
+            value = ctx.ln(arg) if function == "ln" else ctx.exp(arg)
+            if value.is_zero():
+                return Fraction(0)
+            return Fraction(ctx.next_plus(value) if upper else ctx.next_minus(value))
+
+        lo, hi = outward(lo, False), outward(hi, True)
+        x, err = (lo + hi) / 2, (hi - lo) / 2
+    ends = {cmp[data["comparison"]](z, y) for z in (lo, hi)}
+    return dict(
+        left=str(x),
+        right=str(y),
+        error=str(err),
+        verdict="unknown" if len(ends) > 1 else "pass" if True in ends else "fail",
+    )
+
+
+def venue_policy(v, now):
+    from datetime import datetime
+
+    fields(
+        v,
+        "kind identity track stage deadline rules pages class sections anonymous",
+        "options fee registration_deadline registered page_scope abstract_words title_page source_bundle first_section",
+    )
+    strings(v.get("options", []), "options")
+    for field in ("identity", "track", "stage", "class"):
+        string(v[field], field)
+    require(
+        type(v["pages"]) is int and v["pages"] > 0 and type(v["anonymous"]) is bool,
+        "需正整数页限和匿名要求",
+    )
+    strings(v["sections"], "sections")
+    require(v["kind"] in ("conference", "journal", "internal"), "投稿类型无效")
+    if v["kind"] == "internal":
+        string(v["rules"].get("fallback"), "fallback")
+        return
+    if "fee" in v:
+        fields(v["fee"], "currency amount")
+        string(v["fee"]["currency"], "currency")
+        require(type(v["fee"]["amount"]) is int and v["fee"]["amount"] >= 0, "费用无效")
+    if "registration_deadline" in v:
+        reg = datetime.fromisoformat(v["registration_deadline"])
+        require(
+            reg.utcoffset() is not None
+            and (reg > datetime.fromisoformat(now) or v.get("registered") is True),
+            "强制摘要注册截止已过",
+        )
+    require(v.get("page_scope", "all") in ("all", "body"), "页数口径不明")
+    for field in ("title_page", "source_bundle"):
+        require(type(v.get(field, False)) is bool, "文件规则须为布尔值")
+    if "abstract_words" in v:
+        require(type(v["abstract_words"]) is int and v["abstract_words"] > 0, "摘要上限无效")
+    if "first_section" in v:
+        string(v["first_section"], "first_section")
+    if v["deadline"] == "rolling":
+        require(v["kind"] == "journal", "仅期刊允许滚动投稿")
+    else:
+        deadline = datetime.fromisoformat(v["deadline"])
+        require(
+            deadline.utcoffset() is not None and deadline > datetime.fromisoformat(now),
+            "截止已过或缺时区",
+        )
+    for group in "scope registration format length content anonymity ai dual fees".split():
+        rule = v["rules"].get(group)
+        fields(rule, "url locator checked value confirmed compatible")
+        require(
+            string(rule["url"], "url").startswith("https://")
+            and rule["confirmed"] is True
+            and rule["compatible"] is True,
+            f"规则未核或冲突 {group}",
+        )
+        for field in ("locator", "value"):
+            string(rule[field], field)
+        require(
+            datetime.fromisoformat(rule["checked"]).date() <= datetime.fromisoformat(now).date(),
+            "核验日期异常",
+        )
+
+
+def valid_tolerance(value):
+    return (type(value) is int and value == 0) or (
+        isinstance(value, str) and bool(re.fullmatch(r"[0-9]{1,16}(?:\.[0-9]{1,80})?", value))
+    )
+
+
+def compare_output(actual, expected, tolerance):
+    """Compare corresponding decimal fields as exact rationals, never floats."""
+    from fractions import Fraction
+
+    require(valid_tolerance(tolerance), "容差无效")
+    if tolerance == 0:
+        return dict(match=actual == expected, mode="bytes")
+    left, right = actual.split(), expected.split()
+    if not left or len(left) != len(right):
+        return dict(match=False, reason="数值数量不符")
+    bound = Fraction(tolerance)
+    differences = []
+    for index, (x, y) in enumerate(zip(left, right)):
+        if not all(re.fullmatch(rb"-?[0-9]{1,120}(?:\.[0-9]{1,120})?", v) for v in (x, y)):
+            return dict(match=False, reason="需要十进制数", index=index)
+        delta = abs(Fraction(x.decode()) - Fraction(y.decode()))
+        if delta > bound:
+            differences.append(dict(index=index, delta=str(delta)))
+    return dict(match=not differences, differences=differences, mode="absolute")
+
+
+def rank_venues(data, now):
+    """Only score candidates that satisfy the hard constraints."""
+    from datetime import datetime
+
+    fields(data, "candidates", "only ceiling")
+    only = data.get("only")
+    if only is not None:
+        string(only, "only")
+    budget = data.get("ceiling")
+    if budget is not None:
+        fields(budget, "currency amount")
+        string(budget["currency"], "currency")
+        require(type(budget["amount"]) is int and budget["amount"] >= 0, "费用上限无效")
+    rows, seen, excluded = [], set(), []
+    require(isinstance(data["candidates"], list), "候选须为列表")
+    for item in data["candidates"]:
+        fields(item, "policy scores reasons")
+        policy = item["policy"]
+        key = string(policy["identity"], "identity")
+        require(key not in seen, "目标标识须区分届次和轨道")
+        seen.add(key)
+        try:
+            require(not only or only == key, "用户限定其他目标")
+            require(policy["kind"] != "internal", "内部报告不参加外投排序")
+            venue_policy(policy, now)
+            fee = policy.get("fee")
+            if budget is not None:
+                require(
+                    fee and fee["currency"] == budget["currency"] and fee["amount"] <= budget["amount"],
+                    "费用未知、币种不同或超限",
+                )
+        except (ValueError, KeyError, TypeError) as exc:
+            excluded.append(dict(identity=key, reason=str(exc)))
+            continue
+        scores = item["scores"]
+        require(
+            isinstance(scores, list)
+            and len(scores) == 5
+            and all(type(x) is int and 0 <= x <= 5 for x in scores),
+            "需要五项 0–5 分",
+        )
+        require(isinstance(item["reasons"], list) and len(item["reasons"]) == 5, "缺评分依据")
+        for reason in item["reasons"]:
+            string(reason, "reason")
+        score = sum(x * w for x, w in zip(scores, [30, 25, 20, 15, 10 if fee else 0]))
+        deadline = policy["deadline"]
+        slack = float("inf") if deadline == "rolling" else datetime.fromisoformat(deadline).timestamp()
+        rows.append(
+            ((score, bool(fee), slack), dict(identity=key, score=score / 5, unknown_fee=not fee))
+        )
+    ranked = [row for _, row in sorted(rows, key=lambda x: x[0], reverse=True)]
+    return dict(primary=ranked[0]["identity"] if ranked else None, ranked=ranked[:3], excluded=excluded)
+
+
+def submission_profile(policy, profile, now):
+    """Structured review of a concrete external target. No network or policy inference."""
+    from datetime import datetime
+    from urllib.parse import urlsplit
+
+    fields(
+        profile,
+        "edition round audience similar timezone supplement template_version engine fonts columns "
+        "appendix references keywords classification ethics conflict data links filenames "
+        "preprint extension copyright artifacts ai_use ai_policy disclosure mandatory "
+        "optional_costs human_pending template_files",
+    )
+    for key in set(profile) - {
+        "template_files",
+        "similar",
+        "human_pending",
+        "columns",
+        "mandatory",
+        "ai_use",
+    }:
+        string(profile[key], key)
+    strings(profile["similar"], "similar", 1)
+    strings(profile["human_pending"], "human_pending")
+    strings(profile["ai_use"], "ai_use")
+    require(type(profile["columns"]) is int and profile["columns"] > 0, "栏数无效")
+    require(profile["ai_policy"] in ("allowed", "disclose", "prohibited"), "AI 政策未核实")
+    require(not profile["ai_use"] or profile["ai_policy"] != "prohibited", "实际 AI 使用与政策冲突")
+    require(profile["mandatory"] in ("none", "known", "unknown"), "费用状态不明")
+    if profile["mandatory"] == "known":
+        require("fee" in policy, "缺强制费用")
+    if profile["mandatory"] == "unknown":
+        require("fee" not in policy, "未知费用不能按已知费用计分")
+    files = profile["template_files"]
+    require(isinstance(files, dict), "模板清单无效")
+    for path, sha in files.items():
+        require(
+            Path(path).name == path
+            and path.endswith((".cls", ".sty", ".bst"))
+            and re.fullmatch("[a-f0-9]{64}", sha),
+            "模板文件摘要无效",
+        )
+    for name, rule in policy["rules"].items():
+        url = urlsplit(rule["url"])
+        require(
+            url.scheme == "https" and url.hostname and not url.username and not url.password,
+            f"规则来源缺少可核地址 {name}",
+        )
+        require(
+            datetime.fromisoformat(rule["checked"]).date() <= datetime.fromisoformat(now).date(),
+            "访问日期无效",
+        )
+    return profile

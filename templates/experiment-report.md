@@ -13,3 +13,5 @@
 | 〔指标〕 | | | | | |
 
 复现者与环境 / 实际执行时间和状态 / 失败日志 / 能够支持的主张与局限。
+
+用于写作的 X 须附 experiment 的 script、input、output、environment、seed、tolerance。区分独立复现报告、只读 reproduce 与入账的 rerun。记录脚本授权摘要及比较结果。

@@ -2,12 +2,12 @@
 
 面向密码学研究的 AI 多智能体 Harness（参考 Google DeepMind / Google Research **Cogentic** 架构），支持**任意密码学大方向或细分方向**。
 
-> **核心理念：用户只负责选题，其余全自动。**
-> `给出研究方向` → `AI 文献扫描与五层查新` → **`用户拍板选题`** → `AI 全自动完成证明、对抗验证、实验/形式化核验、英文 LaTeX 撰写编译、三方盲审返修与最终审计` → `交付匿名包与内部作者包（不自动外发投稿）`
+> **你决定研究课题和核心贡献。** 主控在授权范围内协调研究、验证与写作，成果交给作者审核。
+> 给出方向 → 文献检索与候选查新 → 用户选题 → 研究与独立复核 → 锁定目标和大纲 → 编译预检 → 四方盲审与终审 → 本地交付
 
 ## 快速开始
 
-准备好 Python 3.9+ 和支持技能的 Agent 客户端。本地工具只用 Python 标准库，无需额外配置模型 API Key。
+准备 Python 3.9+ 和支持技能的 Agent 客户端。状态工具使用 Python 标准库，无需单独配置模型 API Key。稿件编译与 PDF 检查还需要本地 TeX 和 Poppler，见[环境预检](docs/agent-setup.md#环境预检)。
 
 ```sh
 git clone https://github.com/CyRofan/crypto-scholar.git
@@ -52,13 +52,13 @@ cd crypto-scholar
 我选第 2 个课题。
 ```
 
-选定后，AI 会自动推进研究、验证、写作和审稿。通过终审后，成稿交给你审核。
+选定后，主控根据证据推进研究。若需要改变核心贡献，会请你重新选题。工具会检查流程与文件一致性，学术结论仍需独立复核。
 
 > 仅需查新、检查证明或审稿时，使用[只读技能 `crypto-verify`](docs/agent-setup.md)，不会启动研究或消耗轮次。
 
 ## 多 Agent 协作
 
-协调器按[轮次协议](docs/research-rounds.md)分派工作。多条路线先用 `screen` 排查重复任务和共同的参数障碍，再为不同证明策略准备隔离上下文。技术判断保留独立证明重建、反例审查、横向复核和查新。引理经隔离复验后才能入账，成稿每次换版都要重新三方盲审。
+协调器按[轮次协议](docs/research-rounds.md)分派工作。多条路线先用 `screen` 排查重复任务和共同的参数障碍，再为不同证明策略准备隔离上下文。技术判断保留独立证明重建、反例审查、横向复核和查新。引理经隔离复验后才能入账，成稿每次换版都要重新四方盲审。
 
 主控在用户选题后显式提交 `mode="autonomous"`。直接操作命令行时，省略该字段会进入分批模式。预算和停止条件见[研究轮次](docs/research-rounds.md)。工具按事件生成计划，由宿主 Agent 执行。缺少必要材料或隔离条件时记录阻塞，核心贡献改变须重新选题。
 
@@ -68,4 +68,6 @@ cd crypto-scholar
 - **技能与提示词**：[crypto-scholar（主流程）](.agents/skills/crypto-scholar/SKILL.md) · [crypto-verify（只读复核）](.agents/skills/crypto-verify/SKILL.md) · [协调器提示词](prompts/orchestrator.md)
 - **验收与维护**：[手工验收案例](examples/research-workflow/README.md) · [维护指南与测试命令](AGENTS.md) · [调度与开销复算](benchmarks/context-cost-v1/README.md)
 
-> 注：本地工具仅校验文件、状态、数值/符号一致性与静态占位；数学证明正确性、文献检索充分性及目标会议/期刊的 AI 投稿政策仍需研究者最终核查，系统不代为外发投稿。
+> `ready` 表示待作者审核。内部报告保留定位理由和未核风险，系统不会自动投稿。
+
+首次接手先看[契约 4 逐项验收](benchmarks/release-v1/strict-acceptance.md)。[本地复算](benchmarks/release-v1/README.md)使用合成材料，真实盲评与模型用量另计。
