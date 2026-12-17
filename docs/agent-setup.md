@@ -12,7 +12,9 @@
 
 ## 选择客户端入口
 
-在仓库根目录新建会话。把下表中的研究方向换成自己的方向即可。主控会自动组织文献调研与独立查新，在候选课题处等你选择。只读示例中的 `demo` 需替换为已有项目名。
+在仓库根目录新建会话，直接使用[首页的两步提示词](../README.md)。主控会自动组织调研与查新。同一会话中可按刚展示的候选顺序或标题选题。若列表已变或指向多个项目，应先确认具体课题。
+
+客户端未按预期选择技能时，可用下表显式指定入口。只读示例中的 `demo` 需替换为已有项目名。
 
 | 客户端 | 启动研究 | 只读核查 |
 |---|---|---|
@@ -20,7 +22,7 @@
 | [Antigravity](https://antigravity.google/docs/skills/) | `使用 crypto-scholar 研究格基门限签名` | `使用 crypto-verify 仅检查 demo 项目完整性` |
 | [Claude Code](https://code.claude.com/docs/en/skills) | `/crypto-scholar 研究格基门限签名` | `/crypto-verify 仅检查 demo 项目完整性` |
 
-三端读取同一份[主控技能](../.agents/skills/crypto-scholar/SKILL.md)、[只读技能](../.agents/skills/crypto-verify/SKILL.md)和[角色提示词](../prompts/)。Claude Code 通过 `.claude/skills/<名称>` 的相对目录符号链接访问 `.agents/skills/<名称>`。请保留两个隐藏目录及完整仓库结构。
+三端共用[分流规则](../AGENTS.md)、[主控技能](../.agents/skills/crypto-scholar/SKILL.md)、[只读技能](../.agents/skills/crypto-verify/SKILL.md)和[角色提示词](../prompts/)。Codex 和 Antigravity 从仓库根目录读取项目指令。Claude Code 通过 [CLAUDE.md](../CLAUDE.md) 导入同一份指令，通过 `.claude/skills/<名称>` 的相对目录符号链接访问 `.agents/skills/<名称>`。请保留两个隐藏目录及完整仓库结构。
 
 ## 独立验证与外部模型调用
 
@@ -49,7 +51,7 @@
 ## 排查技能发现问题
 
 1. 打开包含 `tools/` 和 `prompts/` 的仓库根目录，重新建立会话。Claude Code 可输入 `/crypto-` 查看两个候选命令。2026-12-17 在 2.1.267 常规会话中确认两项均可见，同版本 `--bare` 会话未列出它们。
-2. 在根目录运行以下离线检查。预期输出 `OK`，表示符号链接指向共享源目录、技能名称匹配、相对引用可达。客户端是否加载、能否检索和隔离审查还需分别确认。
+2. 在根目录运行以下离线检查。预期输出 `OK`，表示共享指令入口、技能名称、符号链接和相对引用通过检查。Claude Code 可用 `/memory` 确认导入了 `AGENTS.md`。自然语言能否触发、能否检索和隔离审查还需分别确认。
 
 ```sh
 python3 -B -m unittest discover -s tests -p test_skill_entries.py -v
