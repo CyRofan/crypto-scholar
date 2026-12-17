@@ -1096,7 +1096,615 @@ def crypto(request):
         out["scope"] = "只合成给定误差项的精确有理数与对数上界（Schwartz-Zippel、并行重复与单轮 Fiat-Shamir 乘子），多轮 Fiat-Shamir 状态恢复与知识提取仍需另证"
         return out
 
-    raise ValueError(f"未知 crypto 模式 {mode}，可选 field_group、birthday、soundness")
+    if mode == "renyi":
+        fields(
+            request,
+            "mode order samples",
+            "divergence log2_divergence gaussian_shift base_bits target_event_log2 target_bits",
+        )
+        alpha = _pos_float(request["order"], "order")
+        require(alpha > 1.0, "Rényi 阶 order 须严格大于 1")
+        samples = _pos_int_expr(request["samples"], "samples", minimum=1)
+        has_div = "divergence" in request
+        has_log2 = "log2_divergence" in request
+        has_gauss = "gaussian_shift" in request
+        require(
+            sum((has_div, has_log2, has_gauss)) == 1,
+            "divergence、log2_divergence 与 gaussian_shift 须且仅须提供其一",
+        )
+        require(
+            ("base_bits" in request) != ("target_event_log2" in request),
+            "base_bits 与 target_event_log2 须且仅须提供其一",
+        )
+        if "base_bits" in request:
+            base_bits = _pos_float(request["base_bits"], "base_bits")
+            event_log2 = -base_bits
+        else:
+            ev = request["target_event_log2"]
+            require(
+                type(ev) in (int, float) and math.isfinite(ev) and ev <= 0.0,
+                "target_event_log2 须为非正有限数",
+            )
+            event_log2 = float(ev)
+            base_bits = -event_log2
+
+        optimal_hint = None
+        if has_div:
+            div_val = _pos_float(request["divergence"], "divergence")
+            require(div_val >= 1.0, "Rényi 散度 divergence 须 >= 1")
+            log2_div = math.log2(div_val)
+        elif has_log2:
+            lv = request["log2_divergence"]
+            require(
+                type(lv) in (int, float) and math.isfinite(lv) and lv >= 0.0,
+                "log2_divergence 须为非负有限数",
+            )
+            log2_div = float(lv)
+        else:
+            gs = request["gaussian_shift"]
+            fields(gs, "shift_norm sigma")
+            shift = _nonneg_float(gs["shift_norm"], "gaussian_shift.shift_norm")
+            sigma = _pos_float(gs["sigma"], "gaussian_shift.sigma")
+            coeff_per_alpha = (shift * shift) / (2.0 * sigma * sigma * math.log(2.0))
+            log2_div = alpha * coeff_per_alpha
+            total_c = samples * coeff_per_alpha
+            if total_c > 0.0 and base_bits > total_c:
+                opt_alpha = math.sqrt(base_bits / total_c)
+                opt_bits = (math.sqrt(base_bits) - math.sqrt(total_c)) ** 2
+                optimal_hint = {
+                    "optimal_order": round(opt_alpha, 4),
+                    "optimal_effective_bits": round(opt_bits, 4),
+                }
+            elif total_c >= base_bits and base_bits > 0.0:
+                optimal_hint = {
+                    "optimal_order": None,
+                    "optimal_effective_bits": 0.0,
+                    "note": "样本累积散度已超过基础安全比特，任意 α > 1 均给出平凡界",
+                }
+
+        total_log2_div = samples * log2_div
+        post_log2 = ((alpha - 1.0) / alpha) * (event_log2 + total_log2_div)
+        vacuous = post_log2 >= 0.0
+        effective_bits = 0.0 if vacuous else -post_log2
+        bit_loss = post_log2 - event_log2
+        issues = []
+        if vacuous:
+            issues.append(f"Rényi 转换后事件上界 2^({round(post_log2, 4)}) ≥ 1，安全界退化为平凡上界")
+        if "target_bits" in request:
+            tbits = _pos_float(request["target_bits"], "target_bits")
+            if effective_bits < tbits:
+                issues.append(
+                    f"Rényi 转换后有效安全比特 {round(effective_bits, 4)} 低于目标 {tbits} 比特"
+                )
+        out = {
+            "mode": mode,
+            "order": round(alpha, 6),
+            "samples": samples,
+            "per_sample_log2_div": round(log2_div, 6),
+            "total_log2_div": round(total_log2_div, 6),
+            "base_event_log2": round(event_log2, 4),
+            "post_event_log2": round(post_log2, 4),
+            "effective_security_bits": round(effective_bits, 4),
+            "bit_loss": round(bit_loss, 4),
+            "vacuous": vacuous,
+            "ok": not issues,
+            "issues": issues,
+            "scope": "仅按 Rényi 概率保持不等式 P(E) ≤ (Q(E)·R_α^Q)^((α-1)/α) 复算安全比特损耗；独立性、平滑参数与离散高斯尾截断仍需另证",
+        }
+        if "target_bits" in request:
+            out["target_bits"] = _pos_float(request["target_bits"], "target_bits")
+        if optimal_hint is not None:
+            out["gaussian_shift_optimum"] = optimal_hint
+        return out
+
+    if mode == "game_hop":
+        return _check_game_hop(request)
+
+    raise ValueError(
+        f"未知 crypto 模式 {mode}，可选 field_group、birthday、soundness、renyi、game_hop"
+    )
+
+
+def _nonneg_float(value, field):
+    if type(value) is int:
+        require(value >= 0, f"{field} 须为非负数")
+        return float(value)
+    if type(value) is float:
+        require(math.isfinite(value) and value >= 0.0, f"{field} 须为有限非负数")
+        return value
+    if isinstance(value, str) and re.fullmatch(r"\d+(?:/[1-9]\d*)?", value.strip()):
+        val = float(Fraction(value.strip()))
+        require(val >= 0.0, f"{field} 须为非负数")
+        return val
+    raise ValueError(f"{field} 须为非负整数、非负浮点数或非负分数字符串")
+
+
+def _parse_concrete_num(value, field):
+    """Parse a concrete non-negative number including 2^k, 2^-k, or a/2^k strings."""
+    if type(value) is int:
+        require(value >= 0, f"{field} 须为非负数")
+        return float(value)
+    if type(value) is float:
+        require(math.isfinite(value) and value >= 0.0, f"{field} 须为有限非负数")
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        m_pow = re.fullmatch(r"2\^(-?\d+)", text)
+        if m_pow:
+            exp = int(m_pow.group(1))
+            require(-1000 <= exp <= 1000, f"{field} 的 2 的幂指数须在 -1000..1000 之间")
+            return math.ldexp(1.0, exp)
+        if "/" in text:
+            num_s, den_s = [p.strip() for p in text.split("/", 1)]
+            num = _parse_concrete_num(num_s, f"{field} 分子")
+            den = _parse_concrete_num(den_s, f"{field} 分母")
+            require(den > 0.0, f"{field} 分母须为正数")
+            val = num / den
+            require(math.isfinite(val), f"{field} 数值溢出")
+            return val
+        if re.fullmatch(r"\d+(?:\.\d+)?(?:[eE][+-]?\d+)?", text):
+            val = float(text)
+            require(math.isfinite(val) and val >= 0.0, f"{field} 须为有限非负数")
+            return val
+    raise ValueError(f"{field} 须为非负数、分数或 2^k 字符串")
+
+
+def _try_concrete_or_poly(value, field, subs):
+    """Parse an advantage/query term into (symbolic_str, concrete_float_or_None)."""
+    if type(value) in (int, float):
+        num = _parse_concrete_num(value, field)
+        return str(value), num
+    if isinstance(value, str):
+        text = value.strip()
+        try:
+            num = _parse_concrete_num(text, field)
+            return text, num
+        except ValueError:
+            pass
+        if text.count("/") == 1:
+            num_s, den_s = [p.strip() for p in text.split("/", 1)]
+            try:
+                den_val = _parse_concrete_num(den_s, f"{field} 分母")
+            except ValueError:
+                den_val = None
+            if den_val is not None and den_val > 0.0:
+                num_sym, num_val = _try_concrete_or_poly(num_s, f"{field} 分子", subs)
+                conc = None if num_val is None else num_val / den_val
+                if conc is not None:
+                    require(math.isfinite(conc), f"{field} 数值溢出")
+                return f"({num_sym})/({den_s})", conc
+    poly = _parse_poly(value)
+    sym = _poly_format(poly)
+    if subs is None:
+        return sym, None
+    total = 0.0
+    for mono, coeff in poly.items():
+        term = float(coeff)
+        for var, exp in mono:
+            if var not in subs:
+                return sym, None
+            term *= subs[var] ** exp
+        total += term
+    require(math.isfinite(total), f"{field} 代入后数值溢出")
+    return sym, total
+
+
+GAME_HOP_KINDS = (
+    "identical",
+    "identical_until_bad",
+    "statistical",
+    "computational",
+    "hybrid",
+    "renyi",
+    "qrom_o2h",
+)
+
+
+def _check_game_hop(request):
+    fields(request, "mode games", "final_advantage substitutions target_bits resources")
+    hops = request["games"]
+    require(isinstance(hops, list) and hops, "games 须为非空游戏跳转数组")
+    subs = None
+    if "substitutions" in request:
+        raw_subs = request["substitutions"]
+        require(isinstance(raw_subs, dict), "substitutions 须为变量到数值的映射")
+        subs = {string(k, "var"): _parse_concrete_num(v, f"substitutions.{k}") for k, v in raw_subs.items()}
+
+    visited = set()
+    prev_to = None
+    parsed_hops = []
+    assumptions = []
+    costs = []
+    all_concrete = True
+    has_non_additive = False
+
+    for idx, hop in enumerate(hops):
+        fields(
+            hop,
+            "from to kind",
+            "delta hybrids assumption bad_event renyi_order renyi_div renyi_log2 samples queries extract_bound o2h_variant cost note",
+        )
+        src = string(hop["from"], f"games[{idx}].from")
+        dst = string(hop["to"], f"games[{idx}].to")
+        kind = string(hop["kind"], f"games[{idx}].kind")
+        require(kind in GAME_HOP_KINDS, f"未知游戏跳转类型 {kind}，可选 {list(GAME_HOP_KINDS)}")
+        require(src != dst, f"游戏跳转不能自环 {src} -> {dst}")
+        if prev_to is None:
+            visited.add(src)
+        else:
+            require(src == prev_to, f"游戏链断裂：上一步结束于 {prev_to}，本步起始于 {src}")
+        require(dst not in visited, f"游戏跳转链存在循环 {dst}")
+        visited.add(dst)
+        prev_to = dst
+
+        if "cost" in hop:
+            raw_cost = hop["cost"]
+            require(isinstance(raw_cost, dict), f"games[{idx}].cost 须为系数表")
+            costs.append({string(k, "cost"): _parse_poly(v) for k, v in raw_cost.items()})
+
+        entry = {"from": src, "to": dst, "kind": kind}
+        if kind == "identical":
+            if "delta" in hop:
+                sym, num = _try_concrete_or_poly(hop["delta"], f"games[{idx}].delta", subs)
+                require(sym == "0" or num == 0.0, "identical 跳转不允许非零区分优势")
+            entry.update(mode="additive", symbolic="0", concrete=0.0)
+        elif kind in ("identical_until_bad", "statistical", "computational"):
+            if kind == "identical_until_bad":
+                entry["bad_event"] = string(hop.get("bad_event"), f"games[{idx}].bad_event")
+            elif kind == "computational":
+                assump = string(hop.get("assumption"), f"games[{idx}].assumption")
+                entry["assumption"] = assump
+                assumptions.append(assump)
+            require("delta" in hop, f"{kind} 跳转必须提供 delta")
+            sym, num = _try_concrete_or_poly(hop["delta"], f"games[{idx}].delta", subs)
+            if num is None:
+                all_concrete = False
+            entry.update(mode="additive", symbolic=sym, concrete=num)
+        elif kind == "hybrid":
+            require("hybrids" in hop and "delta" in hop, "hybrid 跳转必须提供 hybrids 与 delta")
+            h_sym, h_num = _try_concrete_or_poly(hop["hybrids"], f"games[{idx}].hybrids", subs)
+            d_sym, d_num = _try_concrete_or_poly(hop["delta"], f"games[{idx}].delta", subs)
+            if h_num is not None:
+                require(h_num >= 1.0, "hybrids 须 >= 1")
+            if h_num is None or d_num is None:
+                all_concrete = False
+                conc = None
+            else:
+                conc = h_num * d_num
+            entry.update(mode="additive", symbolic=f"({h_sym})*({d_sym})", concrete=conc)
+        elif kind == "qrom_o2h":
+            require(
+                "queries" in hop and "extract_bound" in hop,
+                "qrom_o2h 跳转必须提供 queries 与 extract_bound",
+            )
+            variant = hop.get("o2h_variant", "standard")
+            require(
+                variant in ("standard", "semi_classical"),
+                "o2h_variant 须为 standard 或 semi_classical",
+            )
+            q_sym, q_num = _try_concrete_or_poly(hop["queries"], f"games[{idx}].queries", subs)
+            e_sym, e_num = _try_concrete_or_poly(
+                hop["extract_bound"], f"games[{idx}].extract_bound", subs
+            )
+            if variant == "standard":
+                sym = f"2*({q_sym})*sqrt({e_sym})"
+                conc = None if (q_num is None or e_num is None) else 2.0 * q_num * math.sqrt(e_num)
+            else:
+                sym = f"2*sqrt(({q_sym})*({e_sym}))"
+                conc = None if (q_num is None or e_num is None) else 2.0 * math.sqrt(q_num * e_num)
+            if conc is None:
+                all_concrete = False
+            entry.update(mode="additive", o2h_variant=variant, symbolic=sym, concrete=conc)
+        else:  # renyi
+            has_non_additive = True
+            require("renyi_order" in hop, "renyi 跳转必须提供 renyi_order")
+            alpha = _pos_float(hop["renyi_order"], f"games[{idx}].renyi_order")
+            require(alpha > 1.0, "renyi_order 须严格大于 1")
+            require(
+                ("renyi_div" in hop) != ("renyi_log2" in hop),
+                "renyi 跳转须在 renyi_div 与 renyi_log2 中二选一",
+            )
+            samples = _pos_int_expr(hop.get("samples", 1), f"games[{idx}].samples", minimum=1)
+            if "renyi_div" in hop:
+                rdiv = _pos_float(hop["renyi_div"], f"games[{idx}].renyi_div")
+                require(rdiv >= 1.0, "renyi_div 须 >= 1")
+                log2_r = math.log2(rdiv)
+            else:
+                rl = hop["renyi_log2"]
+                require(
+                    type(rl) in (int, float) and math.isfinite(rl) and rl >= 0.0,
+                    "renyi_log2 须为非负有限数",
+                )
+                log2_r = float(rl)
+            total_log2_r = samples * log2_r
+            entry.update(
+                mode="renyi",
+                renyi_order=alpha,
+                samples=samples,
+                total_log2_div=round(total_log2_r, 6),
+                symbolic=f"(P({dst}) * 2^{round(total_log2_r, 4)})^(({round(alpha - 1.0, 4)})/{round(alpha, 4)})",
+            )
+        parsed_hops.append(entry)
+
+    # Final game advantage.
+    final_sym, final_num = _try_concrete_or_poly(
+        request.get("final_advantage", 0), "final_advantage", subs
+    )
+    if final_num is None:
+        all_concrete = False
+
+    # Build symbolic backward composition string and optional concrete numeric evaluation.
+    sym_expr = final_sym
+    conc_val = final_num if all_concrete else None
+    for entry in reversed(parsed_hops):
+        if entry["mode"] == "additive":
+            if entry["symbolic"] != "0":
+                sym_expr = entry["symbolic"] if sym_expr == "0" else f"{entry['symbolic']} + {sym_expr}"
+            if conc_val is not None:
+                conc_val = conc_val + entry["concrete"]
+        else:
+            alpha = entry["renyi_order"]
+            exp = (alpha - 1.0) / alpha
+            tot_log2 = entry["total_log2_div"]
+            sym_expr = f"(({sym_expr}) * 2^{round(tot_log2, 4)})^({round(exp, 6)})"
+            if conc_val is not None:
+                if conc_val <= 0.0:
+                    conc_val = 0.0
+                else:
+                    post_log2 = exp * (math.log2(conc_val) + tot_log2)
+                    conc_val = math.ldexp(1.0, 0) if post_log2 >= 0.0 else 2.0 ** post_log2
+
+    issues = []
+    out = {
+        "mode": "game_hop",
+        "start_game": parsed_hops[0]["from"],
+        "end_game": parsed_hops[-1]["to"],
+        "hop_count": len(parsed_hops),
+        "has_non_additive_hops": has_non_additive,
+        "assumptions": sorted(set(assumptions)),
+        "composed_symbolic": sym_expr,
+        "hops": [
+            {k: v for k, v in h.items() if k != "mode"}
+            for h in parsed_hops
+        ],
+    }
+
+    if conc_val is not None:
+        vacuous = conc_val >= 1.0
+        conc_log2 = None if conc_val <= 0.0 else round(math.log2(conc_val), 4)
+        out["concrete_advantage"] = conc_val
+        out["concrete_advantage_log2"] = conc_log2
+        out["vacuous"] = vacuous
+        if vacuous:
+            issues.append(f"具体代入后总优势上界为 {conc_val:.6g} ≥ 1，安全界在当前参数下退化为平凡界（vacuous）")
+        if "target_bits" in request:
+            tbits = _pos_float(request["target_bits"], "target_bits")
+            out["target_bits"] = tbits
+            if conc_log2 is not None and conc_log2 > -tbits:
+                issues.append(
+                    f"具体优势上界 2^({conc_log2}) 超过目标安全界 2^(-{tbits})"
+                )
+    elif "target_bits" in request:
+        out["target_bits"] = _pos_float(request["target_bits"], "target_bits")
+        issues.append("提供了 target_bits 但存在未代入的符号变量，无法核验具体安全界")
+
+    if "resources" in request:
+        res = request["resources"]
+        fields(res, "budget", "initial")
+        total_res = {string(k, "term"): _parse_poly(v) for k, v in res.get("initial", {}).items()}
+        for row_cost in costs:
+            for key, value in row_cost.items():
+                total_res[key] = _poly_add(total_res.get(key, {}), value)
+        budget = {string(k, "term"): _parse_poly(v) for k, v in res["budget"].items()}
+        res_missing = {}
+        for k, v in total_res.items():
+            diff = _poly_deficit(v, budget.get(k, {}))
+            if diff:
+                res_missing[k] = _poly_format(diff)
+        out["resources"] = {
+            "derived": {k: _poly_format(v) for k, v in total_res.items()},
+            "deficit": res_missing,
+            "within_budget": not res_missing,
+        }
+        if res_missing:
+            issues.append(f"归约资源开销超出预算，缺口: {res_missing}")
+
+    out["ok"] = not issues
+    out["issues"] = issues
+    out["scope"] = "只核验游戏链连续性、跳转类型必填依据（bad_event/assumption/O2H/Rényi）、自尾向首合成上界、具体参数平凡界退化与资源预算；每跳分布等价与模拟器一致性仍需独立证明复核"
+    return out
+
+
+FORMAL_EXTENSIONS = (".lean", ".ec", ".cv", ".ocv", ".pv", ".spthy")
+
+
+def _strip_formal_comments(text, ext):
+    """Strip language-specific comments and string literals so static scans avoid false positives."""
+    out = []
+    i, n = 0, len(text)
+    if ext == ".lean":
+        block_depth = 0
+        in_str = False
+        while i < n:
+            ch = text[i]
+            nxt = text[i : i + 2]
+            if block_depth > 0:
+                if nxt == "/-":
+                    block_depth += 1
+                    i += 2
+                elif nxt == "-/":
+                    block_depth -= 1
+                    i += 2
+                else:
+                    if ch == "\n":
+                        out.append("\n")
+                    i += 1
+                continue
+            if in_str:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == '"':
+                    in_str = False
+                if ch == "\n":
+                    out.append("\n")
+                i += 1
+                continue
+            if nxt == "/-":
+                block_depth = 1
+                i += 2
+            elif nxt == "--":
+                while i < n and text[i] != "\n":
+                    i += 1
+            elif ch == '"':
+                in_str = True
+                out.append('""')
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+        return "".join(out)
+
+    if ext in (".ec", ".cv", ".ocv", ".pv"):
+        block_depth = 0
+        in_str = False
+        while i < n:
+            ch = text[i]
+            nxt = text[i : i + 2]
+            if block_depth > 0:
+                if nxt == "(*":
+                    block_depth += 1
+                    i += 2
+                elif nxt == "*)":
+                    block_depth -= 1
+                    i += 2
+                else:
+                    if ch == "\n":
+                        out.append("\n")
+                    i += 1
+                continue
+            if in_str:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == '"':
+                    in_str = False
+                if ch == "\n":
+                    out.append("\n")
+                i += 1
+                continue
+            if nxt == "(*":
+                block_depth = 1
+                i += 2
+            elif ch == '"':
+                in_str = True
+                out.append('""')
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+        return "".join(out)
+
+    # .spthy (C-style comments)
+    in_block = False
+    in_str = False
+    while i < n:
+        ch = text[i]
+        nxt = text[i : i + 2]
+        if in_block:
+            if nxt == "*/":
+                in_block = False
+                i += 2
+            else:
+                if ch == "\n":
+                    out.append("\n")
+                i += 1
+            continue
+        if in_str:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            if ch == "\n":
+                out.append("\n")
+            i += 1
+            continue
+        if nxt == "/*":
+            in_block = True
+            i += 2
+        elif nxt == "//":
+            while i < n and text[i] != "\n":
+                i += 1
+        elif ch == '"':
+            in_str = True
+            out.append('""')
+            i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def audit_formal_files(root, paths):
+    """Static trust-base & placeholder scan for Lean 4, EasyCrypt, CryptoVerif, ProVerif, and Tamarin files."""
+    require(isinstance(paths, (list, tuple)) and paths, "至少提供一个形式化证明文件路径")
+    root_resolved = root.resolve()
+    checked = []
+    placeholders = []
+    axioms = []
+    warnings = []
+    issues = []
+
+    for rel in paths:
+        evidence(root_resolved, rel)
+        ext = Path(rel).suffix.lower()
+        require(
+            ext in FORMAL_EXTENSIONS,
+            f"不支持的形式化文件扩展名 {rel}，支持 {', '.join(FORMAL_EXTENSIONS)}",
+        )
+        checked.append(rel)
+        raw = (root_resolved / rel).read_text(encoding="utf-8", errors="replace")
+        clean = _strip_formal_comments(raw, ext)
+        for lineno, line in enumerate(clean.splitlines(), 1):
+            if ext == ".lean":
+                for tok in re.findall(r"\b(?:sorry|admit|unsafe|implemented_by)\b", line):
+                    placeholders.append({"file": rel, "line": lineno, "token": tok})
+                if re.search(r"\bnative_decide\b", line):
+                    warnings.append(f"{rel}:{lineno} 使用 native_decide（依赖编译器与内核外求值可信基）")
+                if re.search(r"\bpartial\s+def\b", line):
+                    warnings.append(f"{rel}:{lineno} 使用 partial def（未证停机）")
+                m_ax = re.match(r"^\s*(?:private\s+|local\s+)?axiom\s+([A-Za-z0-9_.']+)", line)
+                if m_ax:
+                    axioms.append({"file": rel, "line": lineno, "name": m_ax.group(1), "kind": "axiom"})
+            elif ext == ".ec":
+                for tok in re.findall(r"\b(?:admit|admitted)\b", line):
+                    placeholders.append({"file": rel, "line": lineno, "token": tok})
+                m_ax = re.match(r"^\s*axiom\s+([A-Za-z0-9_.']+)", line)
+                if m_ax:
+                    axioms.append({"file": rel, "line": lineno, "name": m_ax.group(1), "kind": "axiom"})
+            else:
+                for tok in re.findall(r"\b(?:sorry|admit|admitted|TODO|FIXME|TBD)\b", line):
+                    placeholders.append({"file": rel, "line": lineno, "token": tok})
+                m_ax = re.match(
+                    r"^\s*(axiom|restriction|proba|assumption)\s+([A-Za-z0-9_.']+)", line
+                )
+                if m_ax:
+                    axioms.append(
+                        {"file": rel, "line": lineno, "name": m_ax.group(2), "kind": m_ax.group(1)}
+                    )
+
+    if placeholders:
+        issues.append(f"形式化文件中检测到 {len(placeholders)} 处未完成占位或非安全逃逸标记")
+    return {
+        "ok": not issues,
+        "checked_files": checked,
+        "placeholders": placeholders,
+        "axioms": axioms,
+        "issues": issues,
+        "warnings": warnings,
+        "scope": "静态剥离注释后扫描形式化文件的未完成占位（sorry/admit/unsafe）与显式公理/限制列表；不替代实际执行 Lean/EasyCrypt/CryptoVerif/Tamarin 校验器及人工核对命题与论文量词一致性",
+    }
 
 
 def _strip_tex_comments(text):
@@ -1134,6 +1742,7 @@ def audit_manuscript_files(
     log_path=None,
     claims_map=None,
     nodes=None,
+    required_claims=(),
     forbidden_terms=(),
 ):
     """Static checks for LaTeX citations/labels, anonymity leaks, PDF Info metadata, logs, and claim maps."""
@@ -1174,8 +1783,8 @@ def audit_manuscript_files(
     # 1. Placeholders and leftover TODO markers.
     if re.search(r"〔[^〕\n]+〕", all_raw):
         issues.append("LaTeX 源码残留未填写的中文模板占位符〔...〕")
-    if re.search(r"\\(?:todo|fixme)\b|\b(?:TODO|FIXME|XXX)\b", all_raw):
-        issues.append("LaTeX 源码残留 TODO/FIXME/XXX 标记")
+    if re.search(r"\\(?:todo|fixme|TBD)\b|\b(?:TODO|FIXME|XXX|TBD)\b|\[citation needed\]", all_raw, re.IGNORECASE):
+        issues.append("LaTeX 源码残留 TODO/FIXME/XXX/TBD 或 citation needed 标记")
 
     # 2. Labels and cross-references.
     labels = set(_extract_braced(all_clean, "label"))
@@ -1289,10 +1898,12 @@ def audit_manuscript_files(
     # 7. Optional claims_map verification against labels and registered non-withdrawn nodes.
     if claims_map is not None:
         require(isinstance(claims_map, list) and claims_map, "claims_map 须为非空数组")
+        mapped_nodes = set()
         for row in claims_map:
             fields(row, "node label")
             nid = identifier(row["node"], "SLXC")
             lbl = string(row["label"], "label")
+            mapped_nodes.add(nid)
             if lbl not in labels:
                 issues.append(f"主张映射标签未在 LaTeX 源码中定义: {nid} -> {lbl}")
             if nodes is not None:
@@ -1301,6 +1912,9 @@ def audit_manuscript_files(
                     issues.append(f"主张映射节点未在项目日志中登记: {nid}")
                 elif node.get("withdrawn"):
                     issues.append(f"主张映射节点已被撤回: {nid}")
+        for req_cid in required_claims:
+            if req_cid not in mapped_nodes:
+                issues.append(f"稿件绑定的主主张未出现在主张映射表中: {req_cid}")
 
     return {
         "ok": not issues,

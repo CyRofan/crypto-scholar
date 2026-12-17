@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from checks import (
+    audit_formal_files,
     audit_manuscript_files,
     bound,
     crypto,
@@ -24,7 +25,16 @@ from checks import (
     require,
     unique,
 )
-from workflow import PHASE, ROLE_PROMPTS, apply, build_pack, expected_steps, initial, unresolved
+from workflow import (
+    PHASE,
+    ROLE_PROMPTS,
+    apply,
+    build_pack,
+    build_plan,
+    expected_steps,
+    initial,
+    unresolved,
+)
 
 JOURNAL = ".harness.json"
 VIEW = "STATE.md"
@@ -177,7 +187,8 @@ def next_action(s):
         r = s["active"]
         todo = [label for label in expected_steps(r) if label not in r["steps"]]
         return "续接 " + r["id"] + " " + (", ".join(todo) or "结算")
-    if s["used"] == 3:
+    max_rounds = s["config"]["max_rounds"]
+    if s["used"] >= max_rounds:
         return "可整理已达标成果。如需新研究，等用户明确继续"
     if s["stalled"] >= 2:
         return "连续无进展，先诊断并给出可区分的新检验，否则暂停"
@@ -186,16 +197,21 @@ def next_action(s):
 
 def summary(j, s):
     events = j["events"]
+    cfg = s["config"]
     return {
         "project": s["project"],
         "rev": len(events),
         "phase": PHASE[s["phase"]],
+        "mode": cfg["mode"],
         "last": events[-1]["time"] if events else j["header"]["created"],
         "scope": s.get("scope"),
         "topic": (s["selection"] or {}).get("topic"),
         "batch": s["batch"],
         "used": s["used"],
-        "remaining": 3 - s["used"],
+        "max_rounds": cfg["max_rounds"],
+        "max_routes": cfg["max_routes"],
+        "max_revisions": cfg["max_revisions"],
+        "remaining": max(0, cfg["max_rounds"] - s["used"]),
         "total": s["total"],
         "stalled": s["stalled"],
         "open_questions": unresolved(s) if s["selection"] else [],
@@ -206,14 +222,16 @@ def summary(j, s):
 
 def render(j, s):
     out = summary(j, s)
+    cfg = s["config"]
+    mode_label = "全自动（选定后自动推进至审稿交付）" if cfg["mode"] == "autonomous" else "分批确认"
     lines = [
         f"# {s['project']} · 检查点 {out['rev']}",
         "",
         "此文件从项目日志生成。用 note 更新交接，换端后先运行 verify。",
         "",
-        f"- {out['last']}　阶段 **{out['phase']}**",
-        f"- 第 {s['batch']} 批，已用 {s['used']}/3，余 {out['remaining']}，累计 {s['total']} 轮",
-        f"- 连续无进展 {s['stalled']} 轮，文字修订 {s['revisions']} 次",
+        f"- {out['last']}　阶段 **{out['phase']}** · 模式 **{mode_label}**",
+        f"- 第 {s['batch']} 批，已用 {s['used']}/{cfg['max_rounds']}，余 {out['remaining']}，最多 {cfg['max_routes']} 路线/轮，累计 {s['total']} 轮",
+        f"- 连续无进展 {s['stalled']} 轮，文字修订 {s['revisions']}/{cfg['max_revisions']} 次",
         f"- 下一步　{out['next']}",
         f"- 协调器交接　{s['note'] or '无'}",
         "",
@@ -250,6 +268,24 @@ def render(j, s):
                 f"- {key} ({q['topic']}) {q['detail']} · {q['round'] or '未用额度'} · "
                 f"{q.get('resolution', '未解除')}"
             )
+    if s["subgoals"]:
+        lines.extend(["", "## 证明子目标树", ""])
+        for gid in sorted(s["subgoals"]):
+            g = s["subgoals"][gid]
+            parts = [f"{gid} [{g['status']}] {g['title']}"]
+            if g.get("parent"):
+                parts.append(f"父目标 {g['parent']}")
+            if g.get("evidence"):
+                parts.append(f"证据 {g['evidence']}")
+            if g.get("note"):
+                parts.append(g["note"])
+            lines.append("- " + " · ".join(parts))
+    if s["directives"]["prover"] or s["directives"]["verifier"]:
+        lines.extend(["", "## 过程级适配指令（Process Advisor）", ""])
+        for item in s["directives"]["prover"]:
+            lines.append(f"- [prover] {item}")
+        for item in s["directives"]["verifier"]:
+            lines.append(f"- [verifier] {item}")
     lines.extend(["", "## 活跃工作与证据", ""])
     for key in ("active", "pause", "writing", "manuscript", "final"):
         if s[key]:
@@ -339,6 +375,22 @@ def execute(base, name, command, at=None, actions=None):
         return result
 
 
+def plan(base, name):
+    root = project(base, name)
+    with locked(root, False):
+        j, s, files = load(root)
+        view = root / VIEW
+        require(not view.is_symlink(), "STATE.md 不可为符号链接")
+        issues = inspect(root, files)
+        if not (view.is_file() and view.read_text(encoding="utf-8") == render(j, s)):
+            issues.append("STATE.md 缺失或与日志不一致，核对日志后使用 sync")
+        if issues:
+            return {"ok": False, "project": s["project"], "rev": len(j["events"]), "issues": issues}
+        out = build_plan(s)
+        out.update(ok=True, rev=len(j["events"]))
+        return out
+
+
 def pack(base, name, role, *, round_id=None, route=None, target=None, referee_role=None):
     root = project(base, name)
     with locked(root, False):
@@ -400,6 +452,7 @@ def audit_manuscript(
             log_path=resolved_log,
             claims_map=cmap,
             nodes=s["nodes"],
+            required_claims=node.get("deps", []),
             forbidden_terms=forbidden_terms,
         )
         for dep in node.get("deps", []):
@@ -425,7 +478,9 @@ def main():
         "init",
         "status",
         "verify",
+        "plan",
         "pack",
+        "formal",
         "audit-manuscript",
         "apply",
         "sync",
@@ -433,7 +488,7 @@ def main():
         *validators,
     ):
         p = sub.add_parser(cmd)
-        if cmd != "list" and cmd not in validators:
+        if cmd not in ("list", "formal") and cmd not in validators:
             p.add_argument("name")
         if cmd in ("apply", "sync"):
             p.add_argument("--at", type=int, required=True, help="预期检查点编号")
@@ -445,6 +500,9 @@ def main():
             p.add_argument("--route")
             p.add_argument("--target")
             p.add_argument("--referee-role")
+        if cmd == "formal":
+            p.add_argument("--project", dest="project_name")
+            p.add_argument("--file", dest="files", action="append", required=True)
         if cmd == "audit-manuscript":
             p.add_argument("--id", dest="manuscript_id")
             p.add_argument("--bib", action="append", default=[])
@@ -469,6 +527,8 @@ def main():
         }
     if cmd == "init":
         return make(base, args.name)
+    if cmd == "plan":
+        return plan(base, args.name)
     if cmd == "pack":
         return pack(
             base,
@@ -479,6 +539,9 @@ def main():
             target=args.target,
             referee_role=args.referee_role,
         )
+    if cmd == "formal":
+        scan_root = project(base, args.project_name) if args.project_name else Path.cwd()
+        return audit_formal_files(scan_root, args.files)
     if cmd == "audit-manuscript":
         return audit_manuscript(
             base,

@@ -10,7 +10,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import harness
-from checks import DOMAIN_PROFILES, FINAL, LAYERS, REFEREES, bound, crypto, lattice, novelty, rank, scope_spec
+from checks import (
+    DOMAIN_PROFILES,
+    FINAL,
+    LAYERS,
+    REFEREES,
+    audit_formal_files,
+    audit_manuscript_files,
+    bound,
+    crypto,
+    lattice,
+    novelty,
+    rank,
+    scope_spec,
+)
 
 
 def findings():
@@ -447,6 +460,190 @@ class Checks(unittest.TestCase):
         self.assertTrue(any("可靠性误差" in msg for msg in s_bad["issues"]))
         with self.assertRaises(ValueError):
             crypto({"mode": "unknown"})
+
+    def test_crypto_renyi_and_game_hop(self):
+        # Rényi divergence with Gaussian shift optimum and security-bit degradation.
+        r_ok = crypto(
+            {
+                "mode": "renyi",
+                "order": 16,
+                "samples": "2^20",
+                "gaussian_shift": {"shift_norm": 1, "sigma": 1024},
+                "base_bits": 128,
+                "target_bits": 100,
+            }
+        )
+        self.assertTrue(r_ok["ok"])
+        self.assertFalse(r_ok["vacuous"])
+        self.assertGreater(r_ok["effective_security_bits"], 100.0)
+        self.assertIn("optimal_order", r_ok["gaussian_shift_optimum"])
+
+        # Vacuous Rényi bound detection when divergence overwhelms base_bits.
+        r_vac = crypto(
+            {
+                "mode": "renyi",
+                "order": 4,
+                "samples": 200,
+                "log2_divergence": 1.0,
+                "base_bits": 128,
+                "target_bits": 80,
+            }
+        )
+        self.assertFalse(r_vac["ok"])
+        self.assertTrue(r_vac["vacuous"])
+        self.assertEqual(r_vac["effective_security_bits"], 0.0)
+        for bad_renyi in (
+            {"mode": "renyi", "order": 1, "samples": 1, "divergence": 2, "base_bits": 128},
+            {"mode": "renyi", "order": 4, "samples": 1, "divergence": 0.5, "base_bits": 128},
+            {"mode": "renyi", "order": 4, "samples": 1, "base_bits": 128},
+        ):
+            with self.assertRaises(ValueError):
+                crypto(bad_renyi)
+
+        # Mixed game-hop chain: identical_until_bad + QROM O2H + Rényi + computational + resources.
+        gh_req = {
+            "mode": "game_hop",
+            "games": [
+                {
+                    "from": "G0",
+                    "to": "G1",
+                    "kind": "identical_until_bad",
+                    "bad_event": "hash_collision",
+                    "delta": "q_H^2 / 2^256",
+                    "cost": {"t": "q_H"},
+                },
+                {
+                    "from": "G1",
+                    "to": "G2",
+                    "kind": "qrom_o2h",
+                    "o2h_variant": "semi_classical",
+                    "queries": "q_H",
+                    "extract_bound": "eps_ow",
+                },
+                {
+                    "from": "G2",
+                    "to": "G3",
+                    "kind": "renyi",
+                    "renyi_order": 16,
+                    "renyi_log2": 0.0001,
+                    "samples": "2^10",
+                },
+                {
+                    "from": "G3",
+                    "to": "G4",
+                    "kind": "computational",
+                    "assumption": "MLWE",
+                    "delta": "eps_mlwe",
+                },
+            ],
+            "final_advantage": 0,
+            "substitutions": {"q_H": "2^40", "eps_ow": "2^-200", "eps_mlwe": "2^-160"},
+            "target_bits": 70,
+            "resources": {"initial": {"t": "t_A"}, "budget": {"t": "t_A + q_H"}},
+        }
+        gh_ok = crypto(gh_req)
+        self.assertTrue(gh_ok["ok"], gh_ok["issues"])
+        self.assertFalse(gh_ok["vacuous"])
+        self.assertTrue(gh_ok["has_non_additive_hops"])
+        self.assertEqual(gh_ok["assumptions"], ["MLWE"])
+        self.assertTrue(gh_ok["resources"]["within_budget"])
+
+        # Concrete vacuous bound caught (standard O2H 2*q*sqrt(eps) >= 1 when q is huge).
+        gh_vac = crypto(
+            {
+                "mode": "game_hop",
+                "games": [
+                    {
+                        "from": "G0",
+                        "to": "G1",
+                        "kind": "qrom_o2h",
+                        "o2h_variant": "standard",
+                        "queries": "2^64",
+                        "extract_bound": "2^-100",
+                    }
+                ],
+                "target_bits": 80,
+            }
+        )
+        self.assertFalse(gh_vac["ok"])
+        self.assertTrue(gh_vac["vacuous"])
+
+        # Structural errors rejected: broken chain, cycle, non-zero identical, missing bad_event.
+        for bad_gh in (
+            {
+                "mode": "game_hop",
+                "games": [
+                    {"from": "G0", "to": "G1", "kind": "identical"},
+                    {"from": "G2", "to": "G3", "kind": "identical"},
+                ],
+            },
+            {
+                "mode": "game_hop",
+                "games": [
+                    {"from": "G0", "to": "G1", "kind": "identical"},
+                    {"from": "G1", "to": "G0", "kind": "identical"},
+                ],
+            },
+            {
+                "mode": "game_hop",
+                "games": [{"from": "G0", "to": "G1", "kind": "identical", "delta": 1}],
+            },
+            {
+                "mode": "game_hop",
+                "games": [{"from": "G0", "to": "G1", "kind": "identical_until_bad", "delta": "2^-128"}],
+            },
+        ):
+            with self.assertRaises(ValueError):
+                crypto(bad_gh)
+
+    def test_formal_audit_and_manuscript_required_claims(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            # Lean 4 file with nested block comments containing 'sorry' must pass; axioms and native_decide reported.
+            (root / "ok.lean").write_text(
+                "/- outer /- sorry -/ still comment -/\n"
+                "-- line comment with admit and unsafe\n"
+                "axiom lwe_hard : Prop\n"
+                "theorem main : True := by\n"
+                "  have s := \"sorry inside string\"\n"
+                "  trivial\n"
+                "example : 1 + 1 = 2 := by native_decide\n",
+                encoding="utf-8",
+            )
+            res_ok = audit_formal_files(root, ["ok.lean"])
+            self.assertTrue(res_ok["ok"], res_ok)
+            self.assertEqual([a["name"] for a in res_ok["axioms"]], ["lwe_hard"])
+            self.assertTrue(any("native_decide" in w for w in res_ok["warnings"]))
+
+            # Lean 4 file with real sorry and EasyCrypt file with real admit must fail.
+            (root / "bad.lean").write_text("theorem bad : False := by sorry\n", encoding="utf-8")
+            (root / "ok.ec").write_text("(* admit inside comment *)\naxiom ec_ax : bool.\n", encoding="utf-8")
+            (root / "bad.ec").write_text("lemma l : true. proof. admit. qed.\n", encoding="utf-8")
+            (root / "proto.spthy").write_text(
+                "/* TODO in comment */\nrestriction unique_id: \"All x #i #j. A(x)@#i & A(x)@#j ==> #i = #j\"\n",
+                encoding="utf-8",
+            )
+            self.assertFalse(audit_formal_files(root, ["bad.lean"])["ok"])
+            self.assertTrue(audit_formal_files(root, ["ok.ec", "proto.spthy"])["ok"])
+            self.assertFalse(audit_formal_files(root, ["bad.ec"])["ok"])
+            with self.assertRaises(ValueError):
+                audit_formal_files(root, ["unsupported.py"])
+
+            # Manuscript audit catches TBD/[citation needed] and missing required_claims in claims_map.
+            (root / "paper.tex").write_text(
+                "\\documentclass{article}\n\\author{Anonymous}\n\\begin{document}\n"
+                "\\section{Main}\\label{thm:c1}\nResult [citation needed].\n\\end{document}\n",
+                encoding="utf-8",
+            )
+            m_res = audit_manuscript_files(
+                root,
+                "paper.tex",
+                claims_map=[{"node": "C01@1", "label": "thm:c1"}],
+                required_claims=["C01@1", "C02@1"],
+            )
+            self.assertFalse(m_res["ok"])
+            self.assertTrue(any("citation needed" in msg for msg in m_res["issues"]))
+            self.assertTrue(any("C02@1" in msg for msg in m_res["issues"]))
 
 
 class Project(unittest.TestCase):
@@ -1711,6 +1908,351 @@ class Project(unittest.TestCase):
         self.assertEqual(cli_scout.returncode, 0, cli_scout.stderr)
         scout_json = json.loads(cli_scout.stdout)
         self.assertEqual(scout_json["scope"]["focus"], "Poseidon2 代数分析")
+
+    def test_autonomous_mode_cogentic_roles_subgoals_directives_and_plan(self):
+        # 1. Discover & Offer -> plan requires human topic selection.
+        self.put("src.md")
+        self.put("topic.md")
+        self.put("topic-audit-T01@1.md")
+        self.commit(
+            {
+                "op": "scope",
+                "domain": "格密码",
+                "focus": "QROM 下紧致 KEM 归约",
+                "profiles": ["lattice", "foundations"],
+                "checklists": ["核对 O2H 平方根损失", "核对 λ=128 非平凡性"],
+                "user": "研究 QROM 下格基 KEM 的紧致归约",
+            },
+            {"op": "register", "id": "S01@1", "file": "src.md", "deps": [], "location": "v2 定理 3"},
+            {"op": "offer", "topics": [topic("T01@1")]},
+        )
+        p_choose = harness.plan(self.base, self.name)
+        self.assertTrue(p_choose["ok"])
+        self.assertTrue(p_choose["human_input_required"])
+        self.assertFalse(p_choose["autonomous_continue"])
+        self.assertEqual(p_choose["stage"], "await_topic_selection")
+
+        # 2. User selects topic in autonomous mode -> defaults: 12 rounds, 4 routes, 5 revisions.
+        self.commit(
+            {
+                "op": "select",
+                "topic": "T01@1",
+                "user": "选定 T01@1，其余全自动跑完",
+                "commitment": "给出 QROM 下无平方根退化的具体紧致界",
+                "target": "CRYPTO",
+                "mode": "autonomous",
+            }
+        )
+        st = self.read()
+        self.assertEqual(st["mode"], "autonomous")
+        self.assertEqual(st["max_rounds"], 12)
+        self.assertEqual(st["max_routes"], 4)
+        self.assertEqual(st["max_revisions"], 5)
+        self.assertEqual(st["remaining"], 12)
+
+        # 3. Subgoal DAG creation & validation (verified requires L/C/X evidence).
+        self.commit(
+            {"op": "subgoal", "id": "G01", "title": "单查询重编程引理", "status": "open"},
+            {"op": "subgoal", "id": "G02", "title": "多查询 Rényi 合成", "status": "open", "parent": "G01"},
+        )
+        self.reject({"op": "subgoal", "id": "G01", "title": "循环", "status": "open", "parent": "G02"})
+        self.reject({"op": "subgoal", "id": "G01", "title": "无证据通过", "status": "verified"})
+
+        # 4. Summarizer pack & 4-route parallel begin with sealed per-route briefs.
+        p_sum = harness.pack(self.base, self.name, "summarizer", route="A")
+        self.assertTrue(p_sum["ok"])
+        self.assertEqual(p_sum["prompt"], "prompts/research/summarizer.md")
+        self.assertEqual(len(p_sum["context"]["subgoals"]), 2)
+
+        for rt in ("A", "B", "C", "D"):
+            self.put(f"rounds/R001/brief-{rt}.md")
+        # Duplicate brief file across routes rejected.
+        self.reject(
+            {
+                "op": "begin",
+                "routes": {"A": "C01@1", "B": "C02@1"},
+                "briefs": {"A": "rounds/R001/brief-A.md", "B": "rounds/R001/brief-A.md"},
+            }
+        )
+        self.commit(
+            {
+                "op": "begin",
+                "routes": {"A": "C01@1", "B": "C02@1", "C": "C03@1", "D": "C04@1"},
+                "briefs": {
+                    "A": "rounds/R001/brief-A.md",
+                    "B": "rounds/R001/brief-B.md",
+                    "C": "rounds/R001/brief-C.md",
+                    "D": "rounds/R001/brief-D.md",
+                },
+            }
+        )
+        # Researcher A receives brief-A.md only (never sibling briefs).
+        p_res_a = harness.pack(self.base, self.name, "researcher", route="A")
+        self.assertTrue(p_res_a["ok"])
+        self.assertEqual(p_res_a["context"]["brief_file"], "rounds/R001/brief-A.md")
+        self.assertIn("rounds/R001/brief-A.md", p_res_a["allowed_files"])
+        self.assertNotIn("rounds/R001/brief-B.md", p_res_a["allowed_files"])
+
+        # Plan shows 4 parallelizable researcher draft tasks.
+        pl_draft = harness.plan(self.base, self.name)
+        self.assertTrue(pl_draft["autonomous_continue"])
+        self.assertTrue(pl_draft["parallelizable"])
+        self.assertEqual(pl_draft["stage"], "round_draft")
+        self.assertEqual(len(pl_draft["tasks"]), 4)
+
+        # Submit drafts: A/B candidates, C/D dead_end.
+        for rt in ("A", "B", "C", "D"):
+            self.put(f"r1-{rt}.draft.md")
+        self.commit(
+            {"op": "step", "step": "A.draft", "file": "r1-A.draft.md", "context": "r1-a"},
+            {"op": "step", "step": "B.draft", "file": "r1-B.draft.md", "context": "r1-b"},
+            {"op": "step", "step": "C.draft", "file": "r1-C.draft.md", "context": "r1-c", "status": "dead_end"},
+            {"op": "step", "step": "D.draft", "file": "r1-D.draft.md", "context": "r1-d", "status": "dead_end"},
+        )
+        pl_verify = harness.plan(self.base, self.name)
+        self.assertEqual(pl_verify["stage"], "round_verify")
+        self.assertTrue(pl_verify["parallelizable"])
+        self.assertEqual(len(pl_verify["tasks"]), 4)  # A.proof, A.adversary, B.proof, B.adversary
+
+        # Experimenter pack works on active route A and recommends formal + lattice + bound.
+        p_exp = harness.pack(self.base, self.name, "experimenter", route="A")
+        self.assertTrue(p_exp["ok"])
+        self.assertIn("formal", p_exp["recommended_tools"])
+        self.assertIn("lattice", p_exp["recommended_tools"])
+
+        # Complete verification & cross (A passes, B fails), then check round_settle plan & ledger pack.
+        for lbl in ("A.proof", "A.adversary", "B.proof", "B.adversary", "cross"):
+            self.put(f"r1-{lbl}.md")
+        self.commit(
+            {"op": "step", "step": "A.proof", "file": "r1-A.proof.md", "context": "p-a", "independent": True, "pass": True},
+            {"op": "step", "step": "A.adversary", "file": "r1-A.adversary.md", "context": "adv-a", "independent": True, "pass": True},
+            {"op": "step", "step": "B.proof", "file": "r1-B.proof.md", "context": "p-b", "independent": True, "pass": False},
+            {"op": "step", "step": "B.adversary", "file": "r1-B.adversary.md", "context": "adv-b", "independent": True, "pass": True},
+            {"op": "step", "step": "cross", "file": "r1-cross.md", "context": "cr-1", "independent": True, "verdicts": {"A": True, "B": False}},
+        )
+        pl_settle = harness.plan(self.base, self.name)
+        self.assertEqual(pl_settle["stage"], "round_settle")
+        self.assertIn("ledger", [t["role"] for t in pl_settle["tasks"]])
+        self.assertIn("novelty", [t["role"] for t in pl_settle["tasks"]])
+        p_ledger = harness.pack(self.base, self.name, "ledger")
+        self.assertTrue(p_ledger["ok"])
+        self.assertIn("r1-A.draft.md", p_ledger["allowed_files"])
+
+        # 5. Close round with persistent prover/verifier directives, then adapt more directives.
+        self.put("r1-rec.md")
+        self.put("advisor-1.md")
+        self.commit(
+            {
+                "op": "close",
+                "file": "r1-rec.md",
+                "progress": True,
+                "failure_modes": ["missing-o2h-sqrt"],
+                "prover_directives": ["给出 λ=128 具体代入检验"],
+                "verifier_directives": ["强制使用 crypto game_hop 复算"],
+            },
+            {
+                "op": "adapt",
+                "prover": ["列出预言机状态转移表"],
+                "verifier": ["构造重复与乱序查询反例"],
+                "file": "advisor-1.md",
+            },
+        )
+        p_adv = harness.pack(self.base, self.name, "advisor")
+        self.assertEqual(len(p_adv["context"]["directives"]["prover"]), 2)
+        self.assertEqual(len(p_adv["context"]["directives"]["verifier"]), 2)
+
+        # 6. Autonomous mode runs 4 rounds continuously without requiring new-batch.
+        for rid in (2, 3, 4):
+            self.put(f"r{rid}-a.md")
+            self.put(f"r{rid}-rec.md")
+            self.commit(
+                {"op": "begin", "routes": {"A": f"C{rid + 10}@1"}},
+                {"op": "step", "step": "A.draft", "file": f"r{rid}-a.md", "context": f"auth-{rid}", "status": "dead_end"},
+                {"op": "close", "file": f"r{rid}-rec.md", "progress": True},
+            )
+        self.assertEqual(self.read()["used"], 4)
+        self.assertEqual(self.read()["remaining"], 8)
+
+        # 7. Register L01@1, verify G01 -> withdraw S01@1 automatically reopens G01!
+        self.put("proofs/L01.md")
+        self.put("reviews/L01.md")
+        self.commit(
+            {
+                "op": "register",
+                "id": "L01@1",
+                "file": "proofs/L01.md",
+                "deps": ["S01@1"],
+                "author": "r1-a",
+                "from_round": "R001",
+                "from_route": "A",
+                "verification": {"file": "reviews/L01.md", "context": "iso-l1", "independent": True},
+            },
+            {"op": "subgoal", "id": "G01", "title": "单查询重编程引理", "status": "verified", "evidence": "L01@1"},
+        )
+        self.assertEqual(self.read()["state"]["subgoals"]["G01"]["status"], "verified")
+        # Register S02@1 + L02@1 + C01@1 so we can also test withdraw auto-reopen on G01 cleanly.
+        self.commit({"op": "withdraw", "id": "S01@1", "reason": "勘误新增假设"})
+        self.assertEqual(self.read()["state"]["subgoals"]["G01"]["status"], "open")
+        self.assertEqual(self.read()["state"]["subgoals"]["G01"]["reopened_by"]["source"], "S01@1")
+
+        # Re-verify with fresh S02@1 -> L01@2 -> C01@1 -> close G01 & G02 -> ready_to_write!
+        self.put("sources/S02.md")
+        self.put("proofs/L01-v2.md")
+        self.put("reviews/L01-v2.md")
+        self.put("novelty/C01.md")
+        self.commit(
+            {"op": "register", "id": "S02@1", "file": "sources/S02.md", "deps": [], "location": "ePrint v2"},
+            {
+                "op": "register",
+                "id": "L01@2",
+                "file": "proofs/L01-v2.md",
+                "deps": ["S02@1"],
+                "author": "r1-a",
+                "verification": {"file": "reviews/L01-v2.md", "context": "iso-l2", "independent": True},
+            },
+            {
+                "op": "register",
+                "id": "C01@1",
+                "file": "r1-A.draft.md",
+                "deps": ["L01@2"],
+                "round": "R001",
+                "route": "A",
+                "performance": False,
+                "novelty": {
+                    **findings(),
+                    "paths": [
+                        {
+                            "kind": "transform",
+                            "source": "S02@1",
+                            "locator": "v2 定理 3",
+                            "mapping": "原定理要求更强假设",
+                            "result": "blocked",
+                            "gap": "未覆盖非零错误",
+                        }
+                    ],
+                    "claim": "C01@1",
+                    "decision": "clear",
+                    "file": "novelty/C01.md",
+                    "context": "nov-c1",
+                    "independent": True,
+                    "sources": ["S02@1"],
+                    "layers": {k: "检查 " + k for k in LAYERS},
+                },
+            },
+            {"op": "subgoal", "id": "G01", "title": "单查询重编程引理", "status": "verified", "evidence": "L01@2"},
+            {"op": "subgoal", "id": "G02", "title": "多查询 Rényi 合成", "status": "verified", "parent": "G01", "evidence": "C01@1"},
+        )
+        pl_write = harness.plan(self.base, self.name)
+        self.assertEqual(pl_write["stage"], "ready_to_write")
+        self.assertTrue(pl_write["autonomous_continue"])
+        p_venue = harness.pack(self.base, self.name, "venue")
+        self.assertTrue(p_venue["ok"])
+        self.assertEqual(p_venue["context"]["claims"], ["C01@1"])
+
+        # 8. Write -> writer pack -> 3 autonomous revision cycles (exceeding supervised limit 2!) -> finish!
+        self.put("venue/v1.md")
+        self.commit({"op": "write", "claims": ["C01@1"], "target": "CRYPTO 2027", "file": "venue/v1.md"})
+        p_writer = harness.pack(self.base, self.name, "writer")
+        self.assertTrue(p_writer["ok"])
+        self.assertEqual(p_writer["context"]["max_revisions"], 5)
+
+        for rev_i in (1, 2, 3):
+            self.put(f"paper/v{rev_i}/main.pdf")
+            tex_p = self.root / f"paper/v{rev_i}/main.tex"
+            tex_p.parent.mkdir(parents=True, exist_ok=True)
+            tex_p.write_text(
+                "\\documentclass{article}\n\\author{Anonymous}\n\\begin{document}\n\\section{Main}\\label{thm:main}\n\\end{document}\n",
+                encoding="utf-8",
+            )
+            self.commit(
+                {
+                    "op": "manuscript",
+                    "id": f"M01@{rev_i}",
+                    "author": f"writer-{rev_i}",
+                    "pdf": f"paper/v{rev_i}/main.pdf",
+                    "source": f"paper/v{rev_i}/main.tex",
+                }
+            )
+            pl_rev = harness.plan(self.base, self.name)
+            self.assertEqual(pl_rev["stage"], "blind_review")
+            self.assertTrue(pl_rev["parallelizable"])
+            self.assertEqual(len(pl_rev["tasks"]), 3)
+            for idx, rrole in enumerate(REFEREES, 1):
+                rfile = f"reviews/v{rev_i}/{rrole}.md"
+                self.put(rfile)
+                self.commit(
+                    {
+                        "op": "review",
+                        "id": f"M01@{rev_i}",
+                        "role": rrole,
+                        "cleared": (rev_i == 3) or (rrole != "fit"),
+                        "report": {"file": rfile, "context": f"ref-{rev_i}-{idx}", "independent": True},
+                    }
+                )
+            if rev_i < 3:
+                pl_tri = harness.plan(self.base, self.name)
+                self.assertEqual(pl_tri["stage"], "triage_review")
+                self.assertTrue(pl_tri["autonomous_continue"])
+                self.commit({"op": "revise", "reason": f"第 {rev_i} 次自动返修排版"})
+                # Writer pack on revision automatically includes prior referee reports.
+                p_writer_rev = harness.pack(self.base, self.name, "writer")
+                self.assertTrue(p_writer_rev["context"]["prior_reviews"])
+
+        # Final audit stage & CLI plan + formal smoke checks.
+        pl_final = harness.plan(self.base, self.name)
+        self.assertEqual(pl_final["stage"], "final_audit")
+        self.assertTrue(pl_final["autonomous_continue"])
+
+        lean_p = self.root / "proofs/formal.lean"
+        lean_p.parent.mkdir(parents=True, exist_ok=True)
+        lean_p.write_text("theorem ok : 1 = 1 := rfl\n", encoding="utf-8")
+        cli_formal = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(ROOT / "tools/harness.py"),
+                "--root",
+                str(self.base),
+                "formal",
+                "--project",
+                self.name,
+                "--file",
+                "proofs/formal.lean",
+            ],
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(cli_formal.returncode, 0, cli_formal.stderr)
+        self.assertTrue(json.loads(cli_formal.stdout)["ok"])
+
+        cli_plan = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "tools/harness.py"), "--root", str(self.base), "plan", self.name],
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(cli_plan.returncode, 0, cli_plan.stderr)
+        self.assertEqual(json.loads(cli_plan.stdout)["stage"], "final_audit")
+
+        self.put("reviews/v3/final.md")
+        self.commit(
+            {
+                "op": "finish",
+                "id": "M01@3",
+                "checks": {k: True for k in FINAL},
+                "report": {"file": "reviews/v3/final.md", "context": "final-auditor", "independent": True},
+            }
+        )
+        pl_ready = harness.plan(self.base, self.name)
+        self.assertEqual(pl_ready["stage"], "ready_for_human")
+        self.assertFalse(pl_ready["autonomous_continue"])
+        self.assertTrue(pl_ready["human_input_required"])
+        # Confirm STATE.md renders mode, subgoals, and directives cleanly.
+        state_md = (self.root / "STATE.md").read_text(encoding="utf-8")
+        self.assertIn("全自动", state_md)
+        self.assertIn("证明子目标树", state_md)
+        self.assertIn("Process Advisor", state_md)
 
 
 if __name__ == "__main__":

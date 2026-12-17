@@ -4,7 +4,7 @@
 
 | 阶段 | 阅读材料 | 要回答的问题 |
 |---|---|---|
-| 理解系统 | [总体架构](architecture.md) · [Cogentic 适配](cogentic-design.md) | 谁决定选题，哪一步需要独立审查？ |
+| 理解系统 | [总体架构](architecture.md) · [Cogentic 适配](cogentic-design.md) | 谁决定选题，选定后如何全自动运行与独立审查？ |
 | 选择课题 | [选题评分](topic-selection.md) · [文献查新](novelty-review.md) · [领域画像](domain-profiles.md) | 如何在用户指定方向下选题，最强已有结果能否推出候选命题？ |
 | 研究与验证 | [多代理研究轮次](research-rounds.md) · [通用验证规范](cryptography-verification.md) · [格密码专项](lattice-cryptography.md) | 证明、攻击、参数和实验的证据是否充分？ |
 | 中断与恢复 | [知识与项目状态](project-state.md) · [工具手册](state-tools.md) | 哪些材料仍有效，方向边界和剩余预算是多少？ |

@@ -1,4 +1,4 @@
 interface:
   display_name: "CryptoScholar"
-  short_description: "面向指定密码学方向的科研选题、独立复核、项目续跑与论文投稿准备"
+  short_description: "面向指定密码学方向的科研选题；用户拍板后全自动完成证明、独立验证、写作、三方审稿与成稿审计"
   default_prompt: "使用 $crypto-scholar，按我指定的密码学大方向或细分方向启动选题，给出候选后等待我选择。"

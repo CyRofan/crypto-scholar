@@ -29,18 +29,32 @@ PHASE = {
     "ended": "终止",
 }
 DEAD_END_CATEGORIES = ("falsified", "method_failed", "insufficient_info")
+ROUTE_POOL = ("A", "B", "C", "D")
+SUBGOAL_STATUSES = ("open", "verified", "blocked", "superseded")
+AUTONOMY_MODES = ("supervised", "autonomous")
 ROLE_PROMPTS = {
     "scout": "prompts/discovery/topic-scout.md",
+    "summarizer": "prompts/research/summarizer.md",
     "researcher": "prompts/research/researcher.md",
+    "experimenter": "prompts/research/experimenter.md",
     "proof": "prompts/verification/proof-verifier.md",
     "adversary": "prompts/verification/counterexample-reviewer.md",
     "cross": "prompts/verification/cross-reviewer.md",
+    "ledger": "prompts/verification/ledger-auditor.md",
     "novelty": "prompts/discovery/novelty-reviewer.md",
     "advisor": "prompts/research/advisor.md",
+    "lemma": "prompts/verification/proof-verifier.md",
+    "venue": "prompts/writing/venue-analyst.md",
+    "writer": "prompts/writing/writer.md",
     "referee": "prompts/review/referee.md",
     "auditor": "prompts/review/manuscript-auditor.md",
-    "lemma": "prompts/verification/proof-verifier.md",
 }
+
+
+def default_config(mode="supervised"):
+    if mode == "autonomous":
+        return {"mode": "autonomous", "max_rounds": 12, "max_routes": 4, "max_revisions": 5}
+    return {"mode": "supervised", "max_rounds": 3, "max_routes": 2, "max_revisions": 2}
 
 
 def initial(name):
@@ -48,6 +62,7 @@ def initial(name):
         "project": name,
         "phase": "discover",
         "scope": None,
+        "config": default_config("supervised"),
         "batch": 1,
         "used": 0,
         "total": 0,
@@ -56,6 +71,8 @@ def initial(name):
         "catalog": {},
         "selection": None,
         "questions": {},
+        "directives": {"prover": [], "verifier": []},
+        "subgoals": {},
         "active": None,
         "rounds": {},
         "nodes": {},
@@ -333,11 +350,27 @@ def step(s, a, seal):
     steps[label] = a
 
 
+def _merge_directives(current, additions, *, replace=False):
+    items = strings(additions, "directives", 1)
+    if replace:
+        return list(items)
+    merged = list(current)
+    for item in items:
+        if item not in merged:
+            merged.append(item)
+    return merged
+
+
 def withdraw(s, key, reason):
     valid(s, [key], "SLXCMD")
     invalid = affected(s["nodes"], [key])
     for k in invalid:
         s["nodes"][k].setdefault("withdrawn", {"source": key, "reason": reason})
+    for goal in s["subgoals"].values():
+        if goal.get("status") == "verified" and goal.get("evidence") in invalid:
+            goal["status"] = "open"
+            goal["reopened_by"] = {"source": key, "reason": reason}
+            goal.pop("evidence", None)
     if s["phase"] != "ended" and (
         (s["writing"] and invalid.intersection(s["writing"]["claims"]))
         or s["manuscript"] in invalid
@@ -382,7 +415,11 @@ def apply(s, a, seal, *, replay=False):
         s["topics"] = topics
         s["phase"] = "choose" if any(not t["excluded"] for t in topics) else "discover"
     elif op == "select":
-        check("topic user commitment target", "question", "choose")
+        check(
+            "topic user commitment target",
+            "question mode max_rounds max_routes max_revisions",
+            "choose",
+        )
         t = next((t for t in s["topics"] if t["id"] == a["topic"] and not t["excluded"]), None)
         require(t, "未推荐或已淘汰的课题")
         if not replay:
@@ -394,7 +431,22 @@ def apply(s, a, seal, *, replay=False):
                     require(not s["nodes"][src].get("withdrawn"), f"课题依赖的来源已撤回 {src}")
         for f in ("user", "commitment", "target"):
             string(a[f], f)
-        s.update(phase="research", selection=a, stalled=0)
+        mode = a.get("mode", "supervised")
+        require(mode in AUTONOMY_MODES, f"无效运行模式 {mode}，可选 {list(AUTONOMY_MODES)}")
+        cfg = default_config(mode)
+        if "max_rounds" in a:
+            mr = a["max_rounds"]
+            require(type(mr) is int and 1 <= mr <= 50, "max_rounds 须为 1–50 的整数")
+            cfg["max_rounds"] = mr
+        if "max_routes" in a:
+            mrt = a["max_routes"]
+            require(type(mrt) is int and 1 <= mrt <= len(ROUTE_POOL), f"max_routes 须为 1–{len(ROUTE_POOL)} 的整数")
+            cfg["max_routes"] = mrt
+        if "max_revisions" in a:
+            mrv = a["max_revisions"]
+            require(type(mrv) is int and 1 <= mrv <= 10, "max_revisions 须为 1–10 的整数")
+            cfg["max_revisions"] = mrv
+        s.update(phase="research", selection=a, config=cfg, stalled=0)
         if t["novelty"] == "unknown":
             qid = string(a.get("question"), "question")
             old = s["questions"].get(qid)
@@ -414,6 +466,9 @@ def apply(s, a, seal, *, replay=False):
             phase="discover",
             topics=[],
             selection=None,
+            config=default_config("supervised"),
+            directives={"prover": [], "verifier": []},
+            subgoals={},
             pause=None,
             writing=None,
             manuscript=None,
@@ -457,10 +512,30 @@ def apply(s, a, seal, *, replay=False):
             check_search(a, "clear", a.get("sources"))
         s["questions"][key]["resolution"] = a["file"]
     elif op == "begin":
-        check("routes", "diagnosis test", "research")
-        require(not s["active"] and s["used"] < 3, "本轮未结束或本批额度已满")
+        check("routes", "diagnosis test briefs", "research")
+        max_rounds = s["config"]["max_rounds"]
+        max_routes = s["config"]["max_routes"]
+        require(not s["active"] and s["used"] < max_rounds, "本轮未结束或本批额度已满")
         routes = a["routes"]
-        require(isinstance(routes, dict) and set(routes) in ({"A"}, {"A", "B"}), "路线限 A 或 A、B")
+        allowed_sets = {frozenset(ROUTE_POOL[:k]) for k in range(1, max_routes + 1)}
+        require(
+            isinstance(routes, dict) and frozenset(routes) in allowed_sets,
+            f"路线须为 A..{ROUTE_POOL[max_routes - 1]} 的非空前缀",
+        )
+        briefs = {}
+        if "briefs" in a:
+            raw_briefs = a["briefs"]
+            require(
+                isinstance(raw_briefs, dict) and raw_briefs and set(raw_briefs) <= set(routes),
+                "briefs 须为当前轮次路线的非空子集映射",
+            )
+            seen_briefs = set()
+            for rt, bfile in raw_briefs.items():
+                bf = string(bfile, f"briefs.{rt}")
+                require(bf not in seen_briefs, f"不同路线不能共用同一简报文件 {bf}")
+                seen_briefs.add(bf)
+                seal(bf)
+                briefs[rt] = bf
         seen_claims = set()
         used_claims = {cid for old in s["rounds"].values() for cid in old["routes"].values()}
         for key in routes.values():
@@ -480,13 +555,20 @@ def apply(s, a, seal, *, replay=False):
             q = s["questions"][key]
             require(q["round"] is None, f"{key} 已用一轮")
             q["round"] = rid
-        s["active"] = {"id": rid, "topic": s["selection"]["topic"], "routes": routes, "steps": {}}
+        active = {"id": rid, "topic": s["selection"]["topic"], "routes": routes, "steps": {}}
+        if briefs:
+            active["briefs"] = briefs
+        s["active"] = active
     elif op == "step":
         require(phase == "research", "当前不能推进")
         step(s, a, seal)
     elif op in ("close", "abort"):
         if op == "close":
-            check("file progress", "failure_modes", "research")
+            check(
+                "file progress",
+                "failure_modes prover_directives verifier_directives",
+                "research",
+            )
         else:
             check("file reason", phases="research")
         r = s["active"]
@@ -496,6 +578,14 @@ def apply(s, a, seal, *, replay=False):
             require(type(a["progress"]) is bool, "progress 须为布尔值")
             if "failure_modes" in a:
                 r["failure_modes"] = strings(a["failure_modes"], "failure_modes", 1)
+            if "prover_directives" in a:
+                s["directives"]["prover"] = _merge_directives(
+                    s["directives"]["prover"], a["prover_directives"]
+                )
+            if "verifier_directives" in a:
+                s["directives"]["verifier"] = _merge_directives(
+                    s["directives"]["verifier"], a["verifier_directives"]
+                )
         else:
             string(a["reason"], "reason")
         seal(a["file"])
@@ -504,10 +594,60 @@ def apply(s, a, seal, *, replay=False):
         s.update(active=None, stalled=0 if a.get("progress") else s["stalled"] + 1)
         if unresolved(s):
             suspend(s, "疑点已用完一轮，须补充材料后解除")
+    elif op == "adapt":
+        check("", "prover verifier replace file", "research paused")
+        require("prover" in a or "verifier" in a, "adapt 至少须提供 prover 或 verifier 指令之一")
+        rep = a.get("replace", False)
+        require(type(rep) is bool, "replace 须为布尔值")
+        if "file" in a:
+            seal(a["file"])
+        if "prover" in a:
+            s["directives"]["prover"] = _merge_directives(
+                s["directives"]["prover"], a["prover"], replace=rep
+            )
+        if "verifier" in a:
+            s["directives"]["verifier"] = _merge_directives(
+                s["directives"]["verifier"], a["verifier"], replace=rep
+            )
+    elif op == "subgoal":
+        check("id title status", "parent depends_on evidence note", "research paused")
+        gid = string(a["id"], "id")
+        require(re.fullmatch(r"G\d+", gid), "子目标编号须形如 G01")
+        title = string(a["title"], "title")
+        status = string(a["status"], "status")
+        require(status in SUBGOAL_STATUSES, f"无效子目标状态 {status}，可选 {list(SUBGOAL_STATUSES)}")
+        goal = {"id": gid, "title": title, "status": status}
+        if "parent" in a:
+            parent = string(a["parent"], "parent")
+            require(parent != gid and parent in s["subgoals"], f"父子目标不存在或自指 {parent}")
+            cur = parent
+            while cur:
+                require(cur != gid, f"子目标层级存在循环 {gid}")
+                cur = s["subgoals"].get(cur, {}).get("parent")
+            goal["parent"] = parent
+        if "depends_on" in a:
+            deps = strings(a["depends_on"], "depends_on", 1)
+            for dep in deps:
+                if re.fullmatch(r"G\d+", dep):
+                    require(dep != gid and dep in s["subgoals"], f"依赖子目标不存在或自指 {dep}")
+                else:
+                    valid(s, [dep], "SLXCD")
+            goal["depends_on"] = deps
+        if status == "verified":
+            ev = string(a.get("evidence"), "evidence")
+            valid(s, [ev], "LCX")
+            goal["evidence"] = ev
+        elif "evidence" in a:
+            ev = string(a["evidence"], "evidence")
+            valid(s, [ev], "SLXCD")
+            goal["evidence"] = ev
+        if "note" in a:
+            goal["note"] = string(a["note"], "note")
+        s["subgoals"][gid] = goal
     elif op == "new-batch":
         check("user", phases="research")
         string(a["user"], "user")
-        require(s["used"] == 3 and not s["active"], "原批次尚未完成")
+        require(s["used"] >= s["config"]["max_rounds"] and not s["active"], "原批次尚未完成")
         s.update(used=0, batch=s["batch"] + 1)
     elif op == "register":
         kind = identifier(a.get("id"), "SLXCD")[0]
@@ -604,7 +744,8 @@ def apply(s, a, seal, *, replay=False):
     elif op == "revise":
         check("reason", phases="review")
         string(a["reason"], "reason")
-        require(s["revisions"] < 2, "两次文字修订已用完，先暂停复盘或返回研究")
+        max_revisions = s["config"]["max_revisions"]
+        require(s["revisions"] < max_revisions, f"{max_revisions} 次文字修订已用完，先暂停复盘或返回研究")
         s.update(phase="writing", manuscript=None, revisions=s["revisions"] + 1)
     elif op == "reopen":
         check("reason", phases="writing review ready")
@@ -695,13 +836,13 @@ def _domain_guides(scope, role):
         guides = ["docs/topic-selection.md", "docs/novelty-review.md", "docs/domain-profiles.md"]
     elif role == "novelty":
         guides = ["docs/novelty-review.md", "docs/domain-profiles.md"]
-    elif role in ("researcher", "proof", "adversary", "cross", "lemma"):
+    elif role in ("summarizer", "researcher", "experimenter", "proof", "adversary", "cross", "lemma"):
         guides = ["docs/cryptography-verification.md", "docs/domain-profiles.md"]
-    elif role in ("referee", "auditor"):
+    elif role in ("venue", "writer", "referee", "auditor"):
         guides = ["docs/publication.md", "docs/cryptography-verification.md", "docs/domain-profiles.md"]
     else:
         guides = ["docs/research-rounds.md"]
-    if "lattice" in profiles and role != "advisor":
+    if "lattice" in profiles and role not in ("advisor", "ledger"):
         guides.append("docs/lattice-cryptography.md")
     return guides
 
@@ -713,16 +854,26 @@ def _recommended_tools(scope, role):
         tools.append("rank")
     elif role == "novelty":
         tools.extend(("novelty", "bound"))
-    elif role in ("researcher", "proof", "adversary", "cross", "lemma", "referee"):
+    elif role in ("researcher", "experimenter", "proof", "adversary", "cross", "lemma", "referee"):
         tools.append("bound")
     elif role == "auditor":
+        tools.extend(("audit-manuscript", "formal"))
+    elif role == "writer":
         tools.append("audit-manuscript")
-    if role in ("researcher", "proof", "adversary", "cross", "lemma", "referee"):
+    if role in ("researcher", "experimenter", "proof", "adversary", "cross", "lemma", "referee"):
         if "lattice" in profiles:
             tools.append("lattice")
         if not profiles or any(p != "lattice" for p in profiles):
             tools.append("crypto")
+    if role in ("experimenter", "proof", "cross", "lemma") and (
+        not profiles or any(p in ("foundations", "implementation", "zk", "mpc-protocols") for p in profiles)
+    ):
+        tools.append("formal")
     return tools
+
+
+def _subgoals_view(s):
+    return [dict(s["subgoals"][k]) for k in sorted(s["subgoals"])]
 
 
 def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=None):
@@ -775,10 +926,62 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
         }
         return packet
 
+    if role == "summarizer":
+        require(topic_id, "尚未选定课题")
+        add_file(_topic_file(s, topic_id))
+        for _, node in _active_nodes(s, "SLX"):
+            add_file(node.get("file"))
+        dead_ends = []
+        for key, node in _active_nodes(s, "D", topic=topic_id):
+            add_file(node["file"])
+            dead_ends.append(
+                {
+                    "id": key,
+                    "category": node["category"],
+                    "summary": node["summary"],
+                    "reopen_if": node["reopen_if"],
+                    "modes": node.get("modes", []),
+                    "file": node["file"],
+                }
+            )
+        past = [
+            old for _, old in sorted(s["rounds"].items()) if old["topic"] == topic_id
+        ][-3:]
+        rounds_view = []
+        for old in past:
+            add_file(old.get("summary"))
+            rounds_view.append(
+                {
+                    "id": old["id"],
+                    "routes": old["routes"],
+                    "aborted": old.get("aborted", False),
+                    "summary": old.get("summary"),
+                    "failure_modes": old.get("failure_modes", []),
+                }
+            )
+        packet["forbidden"].extend(
+            ["sibling_route_current_round", "other_routes_unverified_drafts", "sibling_summarizer_briefs"]
+        )
+        packet["context"] = {
+            "topic": topic_id,
+            "commitment": sel.get("commitment"),
+            "target_venue": sel.get("target"),
+            "route": route,
+            "available_nodes": [k for k, _ in _active_nodes(s, "SLX")],
+            "dead_ends": dead_ends,
+            "recent_rounds": rounds_view,
+            "subgoals": _subgoals_view(s),
+            "prover_directives": list(s["directives"]["prover"]),
+        }
+        return packet
+
     if role == "researcher":
         r = _resolve_round(s, round_id)
         require(route in r["routes"], "researcher 须指定当前轮次的有效 --route")
         add_file(_topic_file(s, r["topic"]))
+        brief_file = (r.get("briefs") or {}).get(route)
+        if brief_file:
+            add_file(brief_file)
         for _, node in _active_nodes(s, "SLX"):
             add_file(node.get("file"))
         dead_ends = []
@@ -799,9 +1002,11 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
             for _, old in sorted(s["rounds"].items())
             if old["topic"] == r["topic"] and old["id"] != r["id"]
         ][-2:]
-        packet["forbidden"].extend(["sibling_route_current_round", "other_routes_unverified_drafts"])
+        packet["forbidden"].extend(
+            ["sibling_route_current_round", "other_routes_unverified_drafts", "sibling_summarizer_briefs"]
+        )
         packet["excluded_contexts"] = sorted({v["context"] for v in r["steps"].values()})
-        packet["context"] = {
+        ctx = {
             "topic": r["topic"],
             "commitment": sel.get("commitment"),
             "target_venue": sel.get("target"),
@@ -810,11 +1015,52 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
             "claim": r["routes"][route],
             "available_nodes": [k for k, _ in _active_nodes(s, "SLX")],
             "dead_ends": dead_ends,
+            "subgoals": _subgoals_view(s),
+            "prover_directives": list(s["directives"]["prover"]),
             "recent_failure_modes": [
                 {"round": old["id"], "modes": old.get("failure_modes", [])}
                 for old in past
                 if old.get("failure_modes")
             ],
+        }
+        if brief_file:
+            ctx["brief_file"] = brief_file
+        packet["context"] = ctx
+        return packet
+
+    if role == "experimenter":
+        require(topic_id, "尚未选定课题")
+        add_file(_topic_file(s, topic_id))
+        target_info = {}
+        if route:
+            r = _resolve_round(s, round_id)
+            require(route in r["routes"], "experimenter 须指定有效 --route")
+            draft = r["steps"].get(f"{route}.draft")
+            if draft:
+                add_file(draft["file"])
+                target_info = {"round": r["id"], "route": route, "claim": r["routes"][route], "file": draft["file"]}
+            else:
+                target_info = {"round": r["id"], "route": route, "claim": r["routes"][route]}
+        elif target:
+            node = s["nodes"].get(target)
+            if node and not node.get("withdrawn"):
+                add_file(node.get("file"))
+                for raw_path in node.get("raw", []):
+                    add_file(raw_path)
+                target_info = {"id": target, "file": node.get("file")}
+                if node.get("author"):
+                    packet["excluded_contexts"] = [node["author"]]
+            else:
+                add_file(string(target, "target"))
+                target_info = {"file": target}
+        for _, node in _active_nodes(s, "SLX"):
+            add_file(node.get("file"))
+        packet["context"] = {
+            "topic": topic_id,
+            "commitment": sel.get("commitment"),
+            "target": target_info,
+            "available_nodes": [k for k, _ in _active_nodes(s, "SLX")],
+            "subgoals": _subgoals_view(s),
         }
         return packet
 
@@ -839,6 +1085,7 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
             "claim": r["routes"][route],
             "draft_file": draft["file"],
             "allowed_deps": [k for k, _ in _active_nodes(s, "SLX")],
+            "verifier_directives": list(s["directives"]["verifier"]),
         }
         return packet
 
@@ -869,6 +1116,39 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
             "candidate_drafts": candidates,
             "dead_end_routes": dead_routes,
             "allowed_deps": [k for k, _ in _active_nodes(s, "SLX")],
+            "verifier_directives": list(s["directives"]["verifier"]),
+        }
+        return packet
+
+    if role == "ledger":
+        if round_id or s["active"]:
+            r = _resolve_round(s, round_id)
+        else:
+            past = [old for _, old in sorted(s["rounds"].items()) if old["topic"] == topic_id]
+            require(past, "尚无已执行轮次可供账本审计")
+            r = past[-1]
+        for v in r["steps"].values():
+            add_file(v.get("file"))
+        if r.get("summary"):
+            add_file(r["summary"])
+        for _, node in _active_nodes(s, "SLXD", topic=r["topic"]):
+            add_file(node.get("file"))
+        packet["context"] = {
+            "topic": r["topic"],
+            "round": r["id"],
+            "routes": r["routes"],
+            "steps": {
+                k: {
+                    "file": v.get("file"),
+                    "status": v.get("status"),
+                    "pass": v.get("pass"),
+                    "verdicts": v.get("verdicts"),
+                    "context": v.get("context"),
+                }
+                for k, v in r["steps"].items()
+            },
+            "existing_nodes": [k for k, _ in _active_nodes(s, "SLXCD", topic=r["topic"])],
+            "subgoals": _subgoals_view(s),
         }
         return packet
 
@@ -976,14 +1256,80 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
                     "modes": node.get("modes", []),
                 }
             )
+        cfg = s["config"]
         packet["context"] = {
             "topic": topic_id,
             "commitment": sel.get("commitment"),
-            "budget": {"batch": s["batch"], "used": s["used"], "remaining": 3 - s["used"], "total": s["total"], "stalled": s["stalled"]},
+            "config": dict(cfg),
+            "budget": {
+                "batch": s["batch"],
+                "used": s["used"],
+                "max_rounds": cfg["max_rounds"],
+                "remaining": max(0, cfg["max_rounds"] - s["used"]),
+                "total": s["total"],
+                "stalled": s["stalled"],
+            },
             "open_questions": unresolved(s),
             "recent_rounds": rounds_view,
             "dead_ends": dead_ends,
             "verified_nodes": [k for k, _ in _active_nodes(s, "LXC", topic=topic_id)],
+            "subgoals": _subgoals_view(s),
+            "directives": {
+                "prover": list(s["directives"]["prover"]),
+                "verifier": list(s["directives"]["verifier"]),
+            },
+        }
+        return packet
+
+    if role == "venue":
+        require(topic_id, "尚未选定课题")
+        claims = [k for k, _ in _active_nodes(s, "C", topic=topic_id)]
+        require(claims, "尚无已登记的有效主张可供正式投稿定位")
+        add_file(_topic_file(s, topic_id))
+        dep_ids = _closure_deps(s, claims)
+        for dep in dep_ids:
+            add_file(s["nodes"][dep].get("file"))
+        packet["context"] = {
+            "topic": topic_id,
+            "commitment": sel.get("commitment"),
+            "provisional_target": sel.get("target"),
+            "claims": claims,
+            "active_deps": dep_ids,
+        }
+        return packet
+
+    if role == "writer":
+        require(topic_id, "尚未选定课题")
+        require(s["writing"], "请先通过 write 锁定主张与正式投稿目标")
+        add_file(s["writing"]["file"])
+        claims = s["writing"]["claims"]
+        dep_ids = _closure_deps(s, claims)
+        for dep in dep_ids:
+            add_file(s["nodes"][dep].get("file"))
+        prior_reviews = []
+        for mid, mnode in _active_nodes(s, "M"):
+            if set(mnode.get("deps", [])) & set(claims) and mnode.get("reviews"):
+                for rrole, rev in sorted(mnode["reviews"].items()):
+                    add_file(rev["report"]["file"])
+                    prior_reviews.append(
+                        {
+                            "manuscript": mid,
+                            "role": rrole,
+                            "cleared": rev["cleared"],
+                            "file": rev["report"]["file"],
+                        }
+                    )
+        packet["context"] = {
+            "topic": topic_id,
+            "commitment": sel.get("commitment"),
+            "target_venue": s["writing"]["target"],
+            "venue_file": s["writing"]["file"],
+            "claims": claims,
+            "active_deps": dep_ids,
+            "subgoals": _subgoals_view(s),
+            "revisions_used": s["revisions"],
+            "max_revisions": s["config"]["max_revisions"],
+            "prior_reviews": prior_reviews,
         }
         return packet
 
@@ -1059,5 +1405,392 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
         add_file(node["file"])
     packet["forbidden"].extend(["parent_draft_conclusion", "author_confidence", "other_step_reviews"])
     packet["excluded_contexts"] = sorted(excluded)
-    packet["context"] = {"target": target_info, "allowed_deps": [k for k, _ in _active_nodes(s, "SL")]}
+    packet["context"] = {
+        "target": target_info,
+        "allowed_deps": [k for k, _ in _active_nodes(s, "SL")],
+        "verifier_directives": list(s["directives"]["verifier"]),
+    }
     return packet
+
+
+def build_plan(s):
+    """Return a deterministic, machine-readable autonomous dispatch plan for the current project state."""
+    name = s["project"]
+    phase = s["phase"]
+    cfg = s["config"]
+    mode = cfg["mode"]
+    is_auto = mode == "autonomous"
+    remaining = max(0, cfg["max_rounds"] - s["used"])
+
+    def pack_cmd(role, **kwargs):
+        cmd = f"python3 -B tools/harness.py pack {name} --role {role}"
+        for flag, key in (
+            ("--round", "round_id"),
+            ("--route", "route"),
+            ("--target", "target"),
+            ("--referee-role", "referee_role"),
+        ):
+            if kwargs.get(key):
+                cmd += f" {flag} {kwargs[key]}"
+        return cmd
+
+    base = {
+        "project": name,
+        "phase": PHASE[phase],
+        "mode": mode,
+        "config": dict(cfg),
+        "budget": {
+            "batch": s["batch"],
+            "used": s["used"],
+            "max_rounds": cfg["max_rounds"],
+            "remaining": remaining,
+            "total": s["total"],
+            "stalled": s["stalled"],
+            "revisions": s["revisions"],
+            "max_revisions": cfg["max_revisions"],
+        },
+        "autonomous_continue": False,
+        "human_input_required": False,
+        "parallelizable": False,
+        "stage": phase,
+        "reason": "",
+        "tasks": [],
+    }
+
+    if phase == "discover":
+        if not s.get("scope"):
+            base.update(
+                stage="need_scope",
+                human_input_required=True,
+                reason="尚未登记研究方向 scope，请先确认用户研究方向后提交 scope 事件",
+            )
+            return base
+        base.update(
+            stage="discover_topics",
+            autonomous_continue=True,
+            reason="执行文献扫描与五层独立查新，生成候选课题后提交 offer 并停在用户选题",
+            tasks=[
+                {"role": "scout", "pack_cmd": pack_cmd("scout"), "next_event": "register S / offer"},
+                {"role": "novelty", "note": "对每个候选课题在独立上下文执行五层查新，再交回选题员排序"},
+            ],
+        )
+        return base
+
+    if phase == "choose":
+        base.update(
+            stage="await_topic_selection",
+            human_input_required=True,
+            autonomous_continue=False,
+            reason="等待用户从推荐候选课题中拍板；选定后以 select (mode='autonomous') 锁定课题并自动推进全流程",
+        )
+        return base
+
+    if phase == "paused":
+        reason = (s["pause"] or {}).get("reason", "已暂停")
+        open_q = unresolved(s) if s["selection"] else []
+        used_q = [q for q in open_q if s["questions"][q].get("round")]
+        if is_auto and used_q:
+            base.update(
+                stage="auto_resolve_doubt",
+                autonomous_continue=True,
+                reason=f"全自动模式：存在已用轮次的未决查新疑点 {used_q}，先由独立查新子代理补证 resolve 再 resume；若确实覆盖则 withdraw 或 reselect",
+                tasks=[
+                    {
+                        "role": "novelty",
+                        "target": s["selection"]["topic"],
+                        "pack_cmd": pack_cmd("novelty", target=s["selection"]["topic"]),
+                        "next_event": "resolve -> resume",
+                    }
+                ],
+            )
+            return base
+        base.update(
+            stage="paused",
+            human_input_required=True,
+            reason=f"项目已暂停：{reason}",
+        )
+        return base
+
+    if phase == "research":
+        if s["active"]:
+            r = s["active"]
+            rid = r["id"]
+            steps = r["steps"]
+            missing_drafts = [rt for rt in r["routes"] if f"{rt}.draft" not in steps]
+            if missing_drafts:
+                tasks = [
+                    {
+                        "role": "researcher",
+                        "round": rid,
+                        "route": rt,
+                        "claim": r["routes"][rt],
+                        "pack_cmd": pack_cmd("researcher", round_id=rid, route=rt),
+                        "next_event": f"step {rt}.draft",
+                    }
+                    for rt in missing_drafts
+                ]
+                base.update(
+                    stage="round_draft",
+                    autonomous_continue=True,
+                    parallelizable=len(tasks) > 1,
+                    reason=f"轮次 {rid} 并行探索待提交草稿路线：{', '.join(missing_drafts)}",
+                    tasks=tasks,
+                )
+                return base
+
+            verify_tasks = []
+            for rt in candidate_routes(r):
+                if f"{rt}.proof" not in steps:
+                    verify_tasks.append(
+                        {
+                            "role": "proof",
+                            "round": rid,
+                            "route": rt,
+                            "claim": r["routes"][rt],
+                            "pack_cmd": pack_cmd("proof", round_id=rid, route=rt),
+                            "next_event": f"step {rt}.proof",
+                        }
+                    )
+                if f"{rt}.adversary" not in steps:
+                    verify_tasks.append(
+                        {
+                            "role": "adversary",
+                            "round": rid,
+                            "route": rt,
+                            "claim": r["routes"][rt],
+                            "pack_cmd": pack_cmd("adversary", round_id=rid, route=rt),
+                            "next_event": f"step {rt}.adversary",
+                        }
+                    )
+            if verify_tasks:
+                base.update(
+                    stage="round_verify",
+                    autonomous_continue=True,
+                    parallelizable=len(verify_tasks) > 1,
+                    reason=f"轮次 {rid} 并行执行独立单稿重建验证与反例审查",
+                    tasks=verify_tasks,
+                )
+                return base
+
+            if "cross" in expected_steps(r) and "cross" not in steps:
+                base.update(
+                    stage="round_cross",
+                    autonomous_continue=True,
+                    parallelizable=False,
+                    reason=f"轮次 {rid} 单稿与反例检查完成，委派独立横向复核者审查共同盲点",
+                    tasks=[
+                        {
+                            "role": "cross",
+                            "round": rid,
+                            "pack_cmd": pack_cmd("cross", round_id=rid),
+                            "next_event": "step cross",
+                        }
+                    ],
+                )
+                return base
+
+            # All expected steps are complete -> ledger salvage + novelty check on passing routes + advisor + close
+            passing = [
+                rt
+                for rt in candidate_routes(r)
+                if steps.get(f"{rt}.proof", {}).get("pass") is True
+                and steps.get(f"{rt}.adversary", {}).get("pass") is True
+                and cross_passed(steps, rt)
+            ]
+            settle_tasks = [
+                {
+                    "role": "ledger",
+                    "round": rid,
+                    "pack_cmd": pack_cmd("ledger", round_id=rid),
+                    "next_event": "register L / D + subgoal",
+                }
+            ]
+            for rt in passing:
+                settle_tasks.append(
+                    {
+                        "role": "novelty",
+                        "round": rid,
+                        "route": rt,
+                        "claim": r["routes"][rt],
+                        "pack_cmd": pack_cmd("novelty", round_id=rid, route=rt),
+                        "next_event": f"close -> register {r['routes'][rt]}",
+                    }
+                )
+            settle_tasks.append(
+                {
+                    "role": "advisor",
+                    "pack_cmd": pack_cmd("advisor"),
+                    "next_event": "close (含 failure_modes / prover_directives / verifier_directives)",
+                }
+            )
+            base.update(
+                stage="round_settle",
+                autonomous_continue=True,
+                parallelizable=len(settle_tasks) > 1,
+                reason=f"轮次 {rid} 全部验证步骤已完成，进行引理抢救、通过路线查新、顾问过程诊断后结算 close",
+                tasks=settle_tasks,
+            )
+            return base
+
+        # Research phase, between rounds.
+        topic_id = s["selection"]["topic"]
+        verified_claims = [k for k, _ in _active_nodes(s, "C", topic=topic_id)]
+        open_subgoals = [g["id"] for g in s["subgoals"].values() if g["status"] == "open"]
+        if verified_claims and not unresolved(s) and not open_subgoals:
+            tasks = []
+            if len(verified_claims) > 1:
+                tasks.append(
+                    {
+                        "role": "advisor",
+                        "pack_cmd": pack_cmd("advisor"),
+                        "next_event": "比较多个已验证主张（假设/紧致度/参数成本）并选出最强组合",
+                    }
+                )
+            tasks.append(
+                {
+                    "role": "venue",
+                    "pack_cmd": pack_cmd("venue"),
+                    "next_event": "write",
+                }
+            )
+            base.update(
+                stage="ready_to_write",
+                autonomous_continue=True,
+                reason=f"已获得通过独立验证与查新的主张 {verified_claims} 且无未完成子目标，可定位正式投稿目标并进入自动写作",
+                tasks=tasks,
+            )
+            return base
+
+        if remaining == 0:
+            base.update(
+                stage="budget_exhausted",
+                autonomous_continue=False,
+                human_input_required=True,
+                reason=(
+                    f"已用完本批 {cfg['max_rounds']} 轮安全上限（当前已验证主张 {verified_claims}），"
+                    "请向用户汇报账本成果、失败模式与死胡同；如需继续可由用户授权 new-batch 或 reselect"
+                ),
+            )
+            return base
+
+        tasks = []
+        if s["stalled"] >= 2:
+            tasks.append(
+                {
+                    "role": "advisor",
+                    "pack_cmd": pack_cmd("advisor"),
+                    "next_event": "提供 diagnosis 与可区分检验 test（连续无进展 >= 2 轮必填），否则评估是否终止或 reselect",
+                }
+            )
+        tasks.append(
+            {
+                "role": "summarizer",
+                "route": "A",
+                "pack_cmd": pack_cmd("summarizer", route="A"),
+                "next_event": "为每条计划路线独立生成简报后调用 begin（含 briefs）",
+            }
+        )
+        base.update(
+            stage="plan_next_round",
+            autonomous_continue=True,
+            reason=f"剩余轮次额度 {remaining}/{cfg['max_rounds']}（最多 {cfg['max_routes']} 路线并行），规划下一轮差异化路线与独立简报后 begin",
+            tasks=tasks,
+        )
+        return base
+
+    if phase == "writing":
+        base.update(
+            stage="write_manuscript",
+            autonomous_continue=True,
+            reason="委派论文作者按正式目标模板撰写英文 LaTeX、建立主张映射并本地编译 PDF，完成后提交 manuscript",
+            tasks=[
+                {
+                    "role": "writer",
+                    "pack_cmd": pack_cmd("writer"),
+                    "next_event": "manuscript",
+                }
+            ],
+        )
+        return base
+
+    if phase == "review":
+        mid = s["manuscript"]
+        node = s["nodes"][mid]
+        reviews = node.get("reviews", {})
+        missing_roles = [rrole for rrole in REFEREES if rrole not in reviews]
+        if missing_roles:
+            tasks = [
+                {
+                    "role": "referee",
+                    "referee_role": rrole,
+                    "target": mid,
+                    "pack_cmd": pack_cmd("referee", target=mid, referee_role=rrole),
+                    "next_event": f"review {mid} {rrole}",
+                }
+                for rrole in missing_roles
+            ]
+            base.update(
+                stage="blind_review",
+                autonomous_continue=True,
+                parallelizable=len(tasks) > 1,
+                reason=f"稿件 {mid} 并行委派独立盲审角色：{', '.join(missing_roles)}",
+                tasks=tasks,
+            )
+            return base
+
+        uncleared = [rrole for rrole, rev in reviews.items() if not rev["cleared"]]
+        if not uncleared:
+            base.update(
+                stage="final_audit",
+                autonomous_continue=True,
+                reason=f"稿件 {mid} 三方盲审均已关闭重大问题，先运行 audit-manuscript 静态扫描再由独立成稿审计员出具终审报告后 finish",
+                tasks=[
+                    {
+                        "role": "static_audit",
+                        "cmd": f"python3 -B tools/harness.py audit-manuscript {name} --id {mid}",
+                        "next_event": "确认静态扫描通过",
+                    },
+                    {
+                        "role": "auditor",
+                        "target": mid,
+                        "pack_cmd": pack_cmd("auditor", target=mid),
+                        "next_event": f"finish {mid}",
+                    },
+                ],
+            )
+            return base
+
+        can_revise = s["revisions"] < cfg["max_revisions"]
+        base.update(
+            stage="triage_review",
+            autonomous_continue=is_auto and (can_revise or "correctness" in uncleared or "novelty" in uncleared),
+            human_input_required=not (is_auto and (can_revise or "correctness" in uncleared or "novelty" in uncleared)),
+            reason=(
+                f"稿件 {mid} 存在未关闭审稿意见（{', '.join(uncleared)}）："
+                "技术/正确性/查新缺口请 reopen 回研究（失效节点先 withdraw）；"
+                + (
+                    f"纯表述/排版问题请 revise 回写作（已用 {s['revisions']}/{cfg['max_revisions']} 次）"
+                    if can_revise
+                    else f"纯文字修订额度已用尽（{s['revisions']}/{cfg['max_revisions']}），请评估 reopen 或暂停复盘"
+                )
+            ),
+            tasks=[
+                {
+                    "role": "coordinator",
+                    "next_event": "reopen（技术缺口）或 revise（纯表述返修）",
+                }
+            ],
+        )
+        return base
+
+    if phase == "ready":
+        base.update(
+            stage="ready_for_human",
+            autonomous_continue=False,
+            human_input_required=True,
+            reason="全自动研究、写作、三方审稿与最终审计均已通过，请向用户交付匿名投稿包、内部作者包与中文研究总结（系统不自动外发投稿）",
+        )
+        return base
+
+    base.update(stage="ended", autonomous_continue=False, human_input_required=False, reason="项目已终止")
+    return base

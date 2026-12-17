@@ -101,13 +101,13 @@ class LatticeBench(unittest.TestCase):
         ]
         events = [row for row in rows if "op" in row]
         bound_reqs = [row for row in rows if "chain" in row or "steps" in row]
-        crypto_modes = {"field_group", "birthday", "soundness"}
+        crypto_modes = {"field_group", "birthday", "soundness", "renyi", "game_hop"}
         lattice_modes = {"ring_ntt", "gaussian", "convolution"}
         crypto_reqs = [row for row in rows if row.get("mode") in crypto_modes]
         lattice_reqs = [row for row in rows if row.get("mode") in lattice_modes]
-        self.assertEqual(len(events), 25)
+        self.assertEqual(len(events), 27)
         self.assertEqual(len(bound_reqs), 2)
-        self.assertEqual(len(crypto_reqs), 3)
+        self.assertEqual(len(crypto_reqs), 5)
         self.assertEqual(len(lattice_reqs), 3)
         offer_row = next(row for row in events if row["op"] == "offer")
         self.assertFalse(rank(offer_row["topics"], for_offer=True)[0]["excluded"])
@@ -142,6 +142,11 @@ class LatticeBench(unittest.TestCase):
                             if not target.exists():
                                 prefix = "%PDF-1.4\n" if v.endswith(".pdf") else ""
                                 target.write_text(prefix + "示例证据 " + v, encoding="utf-8")
+                        elif k == "briefs" and isinstance(v, dict):
+                            for item in v.values():
+                                target = root / item
+                                target.parent.mkdir(parents=True, exist_ok=True)
+                                target.write_text("路线简报 " + item, encoding="utf-8")
                         elif k == "raw" and isinstance(v, list):
                             for item in v:
                                 target = root / item
@@ -155,7 +160,7 @@ class LatticeBench(unittest.TestCase):
                 res = harness.execute(base, name, "apply", rev, [event])
                 self.assertTrue(res["ok"])
                 rev = res["rev"]
-            self.assertEqual(rev, 25)
+            self.assertEqual(rev, 27)
             final = harness.execute(base, name, "verify")
             self.assertTrue(final["ok"])
             self.assertEqual(final["phase"], "待作者审核")

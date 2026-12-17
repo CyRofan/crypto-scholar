@@ -12,7 +12,7 @@
 
 | 当前入口 | 使用方式 |
 |---|---|
-| [主控](../.agents/skills/crypto-scholar/SKILL.md) | 启动、确认选题或继续研究 |
+| [主控](../.agents/skills/crypto-scholar/SKILL.md) | 启动选题；用户拍板后全自动推进至成稿审计，或中断续跑 |
 | [只读复核](../.agents/skills/crypto-verify/SKILL.md) | 查看记录、检查归约或独立审查，不创建项目 |
 
 ## 独立验证与外部模型调用
@@ -27,7 +27,7 @@
 不得修改原稿、批准自己的工作或代替协调器更新状态。只返回报告。
 ```
 
-隔离审查时只交付任务包。`verify` 也可能返回交接备注，`status` 和 `STATE.md` 还可能包含其他评审意见，均由协调器留存；优先使用 `python3 -B tools/harness.py pack 项目名 --role 角色 ...` 生成不含交接备注和禁用文件的干净任务包。将报告交回原会话时，先核对版本和隔离情况，无法确认独立性的报告只计自检。
+隔离审查时只交付任务包。`verify` 也可能返回交接备注，`status` 和 `STATE.md` 还可能包含其他评审意见，均由协调器留存；协调器通过 `python3 -B tools/harness.py plan 项目名` 获取下一步调度计划，并通过 `python3 -B tools/harness.py pack 项目名 --role 角色 ...`（共 15 个角色）生成不含交接备注和禁用文件的干净任务包。将报告交回原会话时，先核对版本和隔离情况，无法确认独立性的报告只计自检。
 
 ## 常见限制
 
@@ -45,4 +45,4 @@
 
 - **原生支持 `.agents/skills/` 的客户端**（如 [Codex Skills](https://learn.chatgpt.com/docs/build-skills)、[Antigravity Skills](https://antigravity.google/docs/skills/) 等）：打开工作区即可发现 `crypto-scholar` 和 `crypto-verify`。若旧会话未发现，重新打开工作区并新建会话。
 - **使用其他目录约定的客户端**（如 `.claude/skills/`、`.cursor/` 等）：可直接在新会话中说“读取 `.agents/skills/crypto-scholar/SKILL.md` 并按其中协议执行”（只读验证用 `.agents/skills/crypto-verify/SKILL.md`），或在本地按对应客户端习惯为 `.agents/skills/` 下的技能建立软链接。
-- **跨端切换同一项目**：无需在客户端之间传递密钥。先停止原端写入，在新端说“使用 `crypto-verify` 核对 `demo` 的状态，暂不推进”。核对[研究检查点](project-state.md)后，若要继续，明确指定主控技能与项目名。历史提示中的旧主控名改用 `crypto-scholar`，不要改写冻结的文档或重建项目。
+- **跨端切换同一项目**：无需在客户端之间传递密钥。先停止原端写入，在新端说“使用 `crypto-verify` 核对 `demo` 的状态与 `plan`，暂不推进”。核对[研究检查点](project-state.md)后，若要继续，明确指定主控技能与项目名。历史提示中的旧主控名改用 `crypto-scholar`，不要改写冻结的文档或重建项目。

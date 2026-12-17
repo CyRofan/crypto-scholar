@@ -1,92 +1,76 @@
 # CryptoScholar
 
-**A Multi-Agent Research Harness for Cryptography**
+参考 Google DeepMind / Google Research **Cogentic** 架构设计的密码学 AI 多智能体研究 Harness，支持**任意密码学大方向或细分方向**。在 Agent 客户端打开本仓库后，给出方向即可自动完成选题查新；**用户只负责从候选题中拍板选题，选定后的数学证明、对抗验证、引理抢救、计算与形式化检查、英文 LaTeX 撰写编译、三方盲审返修与最终审计全部由 AI 全自动跑完**，最终交付匿名投稿包、内部作者包与中文研究总结（不自动外发投稿）。
 
-在任意满足条件的 AI Agent（桌面端、IDE 插件或 CLI，如 Codex、Antigravity、Claude Code、Cursor 等）中组织**任意指定方向**的密码学研究。你可以在提示词中直接指定大方向（如零知识证明、对称密码分析、多方安全计算、后量子密码、全同态加密、实现安全、基础理论等）或更细的子方向（如折叠方案递归开销、Poseidon2 代数分析、格基门限签名、抗量子 PAKE 形式化验证）。宿主 Agent 负责检索、推理和独立复核，本地 Python 工具管理研究方向边界、进度、证据版本和复核记录。你负责指定方向、选择课题、确认核心贡献的变化，以及最终的学术审核与投稿。
+## 核心特性（Cogentic + 密码学深度优化）
 
-项目借鉴 [Cogentic 的多轮探索与独立复核机制](docs/cogentic-design.md)。每个创新点都要检查已有定理的隐含推论、通用转换及跨论文组合。若已有结果覆盖核心贡献，协调器会保留依据，重新提出候选题，等你选择。
+- **用户只选题，其余全自动**：选定课题后默认启用 `mode="autonomous"`（默认单题 12 轮安全上限、每轮最多 4 条并行路线 `A`–`D`、最多 5 次纯文字返修），协调器通过 `harness.py plan` 确定性调度规划器自动推进全闭环，不再中途频停索要人工审批。仅当成稿通过全部审计（`ready`）、整题被证伪/覆盖需重选（`reselect`）或触达安全上限时停下汇报。
+- **完整 Cogentic §2.1–§2.5 机制**：
+  - **独立历史摘要员（§2.1）**：每条并行路线由独立 `summarizer` 生成隔离简报（`begin.briefs`），消除多线程群体思维；
+  - **对抗式三层验证（§2.2）**：单稿重建（`proof`）+ 反例挖掘（`adversary`）+ 横向盲点复核（`cross`）均须独立上下文通过，禁用多数票覆盖技术缺口；
+  - **引理抢救与证明子目标树（§2.3）**：`ledger` 从失败和成功草稿中抢救可独立成立的引理，经 `pack --role lemma` 隔离复验后入账并推进 `subgoal` DAG，来源撤回时自动重开下游受影响子目标；
+  - **过程级自适应指令（§2.4）**：`advisor` 诊断跨轮失败模式与审查盲点，通过 `adapt`/`close` 持久化 `prover_directives` 和 `verifier_directives`，自动注入后续全部研究员与审查者；
+  - **最优结果选择与成稿审计（§2.5）**：多条已验证结果按假设、紧致度与具体代价择优后自动定位目标、写稿编译、三方盲审返修并通过静态+人工终审。
+- **密码学专项确定性验证器（纯 Python 标准库，无模型依赖）**：
+  - `bound`：非负线性链与分支 DAG 归约系数及时间/查询资源预算精确符号核验；
+  - `crypto`：有限域/群阶与 2-adic FFT 阶（`field_group`）、生日/海绵界（`birthday`）、可靠性与 Fiat-Shamir 误差（`soundness`）、**Rényi 散度与安全比特损耗及高斯偏移最优阶**（`renyi`）、**混合游戏跳转链（含 `identical_until_bad`、Hybrid、QROM O2H 平方根损失、Rényi 逆向合成与具体参数平凡界 `vacuous` 检测）**（`game_hop`）；
+  - `lattice`：环与 NTT 同余、高斯 $\sigma/s$ 口径与 Banaszczyk 尾界、有限离散分布精确卷积；
+  - `formal`：Lean 4、EasyCrypt、CryptoVerif、ProVerif、Tamarin 形式化文件的注释剥离静态扫描（检测 `sorry`/`admit`/`unsafe` 占位并提取全部 `axiom` 可信基清单）；
+  - `audit-manuscript`：LaTeX 引用/BibTeX、匿名泄露、明文 PDF 元数据、编译日志及主主张 `claims-map` 全覆盖扫描。
 
 ## 快速开始
 
-1. 下载或克隆完整仓库，在支持本地文件读写、终端执行和公开检索的 Agent 客户端中打开 `crypto-scholar` 根目录，保留隐藏的 `.agents/`。
-2. 准备 Python 3.9 或更高版本。本地状态工具和测试只依赖标准库，不强依赖模型 API Key 或常驻服务；宿主 Agent 底层对接任意模型 API，或在你明确授权下调用外部模型 API/CLI 做跨模型复核均可。真实查新需要客户端能访问公开文献。
-3. 在新会话中按名称使用下列 Skill。原生支持 `.agents/skills/` 的客户端（如 Codex、Antigravity）可自动发现；其他客户端（如 Claude Code、Cursor）可建软链接或直接让模型读取相应的 `SKILL.md`。详见[Agent 客户端设置](docs/agent-setup.md)。
+1. 克隆或下载完整仓库（保留隐藏目录 `.agents/`），本地准备 Python 3.9+（仅用标准库，无需额外配置模型 API Key）。
+2. 在支持本地文件读写、终端执行、隔离子代理和公开检索的 Agent 客户端（如 Antigravity、Codex、Claude Code、Cursor 等）中打开仓库根目录。
+3. 直接用自然语言开始对话即可：
+   - 支持 `.agents/skills/` 自动发现的客户端（如 Antigravity、Codex）**无需提及技能名**，直接说明意图和方向即可触发。
+   - 其他客户端可在提示词开头注明 `使用 crypto-scholar`（研究主流程）或 `使用 crypto-verify`（只读复核），详见[客户端设置](docs/agent-setup.md)。
 
-| Skill | 使用场景 | 对项目的影响 |
-|---|---|---|
-| [crypto-scholar](.agents/skills/crypto-scholar/SKILL.md) | 选题、研究、续跑、写作与投稿准备 | 由协调器在 `runs/` 中记录进展 |
-| [crypto-verify](.agents/skills/crypto-verify/SKILL.md) | 单独查新、复核证明、核对实验或审稿 | 只读，不消耗研究轮次 |
+## 使用示例
 
-### 先试一次只读检查
-
-以下例子无需项目记录。
+### 1. 启动选题（给出方向，AI 调研后等你拍板）
 
 ```text
-使用 crypto-verify，只核对下面两步非负线性界的组合。
-已知 a ≤ 3b + e 和 b ≤ c + d，能否直接推出 a ≤ 3c + e？
-请用 bound 复算，说明缺失项，不创建或修改研究项目。
+帮我启动一个密码学研究，方向是格基门限签名，先帮我调研查新并给出几个候选课题。
 ```
-
-正确组合得到 `a ≤ 3c + 3d + e`。要得到更强的结论，还需说明如何消去 `3d`。
-
-### 启动真实选题（指定大方向或更细方向）
-
-将下面的文本发给 Agent，按需要替换第一行的大方向或细分方向。
 
 ```text
-使用 crypto-scholar 启动选题，研究方向：零知识证明与可验证计算，进一步聚焦基于折叠方案（folding schemes）的多实例递归证明开销。
-聚焦理论构造与紧致可靠性分析，排除纯 GPU 工程优化。
-允许检索公开文献、在本项目内记录研究范围与进度并调用原生子代理独立复核。
-检查直接重复、隐含推论、通用转换及多篇论文组合。
-推荐最多三个稳健题和一个高风险题，注明证据缺口与最快否定检验。
-返回项目名、已登记的研究范围和候选版本，等待我选择。
+使用 crypto-scholar 启动选题，研究方向：对称密码分析，聚焦 Poseidon2 / Anemoi 等 ZK 友好哈希的代数分析，排除纯代码实现优化。
+联网查新后给出最多 3 个稳健题和 1 个高风险题，等我选择。
 ```
 
-你也可以只给大方向，或换成其他任意细分方向，例如：
+启动后，协调器会在 `runs/<项目名>/` 下建项并完成文献扫描与独立五层查新，给出候选课题、最强已有工作与潜在覆盖分析，**自动停在“待选择”状态等待你拍板**。
 
-- **大方向示例**：`使用 crypto-scholar 启动对称密码分析方向选题……` / `使用 crypto-scholar 启动多方安全计算（MPC）方向选题……` / `使用 crypto-scholar 启动后量子公钥密码方向选题……`
-- **更细方向示例**：`使用 crypto-scholar 启动选题，方向：格基公钥密码，聚焦非零解密错误下 KEM 的 QROM 紧致归约……` / `使用 crypto-scholar 启动选题，方向：对称密码，聚焦 Poseidon2/Anemoi 等 ZK 友好哈希的代数分析……` / `使用 crypto-scholar 启动选题，方向：同源密码，聚焦 SQIsign 类签名的安全归约与参数优化……`
+### 2. 选定课题（拍板即全自动跑完全流程）
 
-协调器会把你的方向与边界通过 `scope` 事件写入项目状态，并按[领域画像手册](docs/domain-profiles.md)自动为各独立子代理匹配验证规范、细分必查项与只读数值工具（`bound`、`crypto`、`lattice`）。首次启动后，核对返回的项目名、研究范围、带版本的课题编号和 `runs/<项目名>/STATE.md`。有合格候选时应显示“待选择”，第 1 批已用 0 轮。若全部被排除，应收到排除理由，阶段仍为“发现”。
+将示例中的 `demo` 和 `T02@1` 替换为实际返回的项目名与课题编号：
 
-## 管理一次研究
-
-用实际项目名和版本号替换示例中的 `demo` 和 `T02@1`。
-
-| 操作 | Agent 对话示例 |
+| 场景 | 可直接发送的提示词示例 |
 |---|---|
-| 调整方向 | 使用 crypto-scholar，把 demo 的研究方向收窄到折叠方案递归验证，重新扫描并给出候选。 |
-| 确认课题 | 使用 crypto-scholar，选择 demo 的 T02@1，按均衡模式研究并独立复核。 |
-| 检查进度 | 使用 crypto-verify，检查 demo 的状态与证据完整性，列出阻塞项。 |
-| 中断后继续 | 使用 crypto-scholar，核对 demo 检查点，继续本批未完成的步骤。 |
-| 复查贡献 | 使用 crypto-verify，只检查 demo 的 C02@1 是否被通用转换覆盖。 |
+| 选定并全自动跑完 | `选择 demo 的 T02@1，按全自动模式推进完成研究、独立证明验证、写稿编译、三方盲审返修与最终审计。` |
+| 调整研究方向 | `把 demo 的研究方向收窄到抗量子 PAKE 的形式化验证，重新扫描并给出候选。` |
+| 中断后自动续跑 | `核对 demo 的检查点与 plan，继续全自动推进未完成步骤直至交付。` |
+| 查看当前进度 | `只查看 demo 的状态、子目标树、证据完整性和阻塞项，不推进新轮次。` |
+| 复查单个贡献 | `使用 crypto-verify，只检查 demo 的 C02@1 是否被已有通用转换覆盖。` |
 
-默认每批最多 **3 轮**，每轮最多 **2 条路线**。相同查新疑点只能限时探索一轮。遇到重大未决问题时暂停相应结论。当前会话关闭后不会在后台继续调度模型。
+全自动模式默认单题安全上限 **12 轮**、每轮最多 **4 条并行路线**、最多 **5 次文字返修**（如需老式 3 轮分批人工确认，可在选题时声明“按分批确认模式”）；会话关闭后不会在后台继续运行，`runs/` 默认不进 Git。
 
-`runs/` 默认不进 Git，重新克隆不会带回研究进度。换端或备份时按照[恢复次序](docs/project-state.md)处理。查看状态不会自动开始下一轮。
+### 3. 只读复核与确定性验证（不创建项目）
 
-## 目录与阅读顺序
+首次使用或只需单独查新、核对游戏跳转/Rényi/形式化证明、审稿时，可用只读模式（对应 [crypto-verify](.agents/skills/crypto-verify/SKILL.md)）：
 
-| 位置 | 内容 |
-|---|---|
-| [docs/](docs/README.md) | 架构、选题评分、查新、通用验证与领域画像、复核、状态和投稿规范 |
-| [prompts/](prompts/orchestrator.md) | 协调器与按任务加载的角色提示词 |
-| [templates/](templates/README.md) | 选题、推导、实验、证据与评审模板 |
-| [tools/](tools/) | 本地状态工具、工作流和确定性检查 |
-| [examples/](examples/research-workflow/README.md) | 可直接交给 Agent 的手工验收案例 |
-| [benchmarks/](benchmarks/lattice-novelty-v1/README.md) | 格密码基线评测：论文查新（`lattice-novelty-v1`）与[证明漏洞检出](benchmarks/lattice-proof-v1/README.md)盲测套件、原始回答与评分程序 |
-| [tests/](tests/) | 离线回归测试，研究记录只写入临时目录 |
-
-## 本地验证与迭代
-
-在仓库根目录运行以下命令。
-
-```sh
-python3 -B -m unittest discover -s tests -v
-python3 -B benchmarks/lattice-novelty-v1/score.py
-python3 -B benchmarks/lattice-proof-v1/score.py
+```text
+使用 crypto-verify，用 crypto game_hop 复算这段 QROM + Rényi 游戏跳转证明在 128 比特安全参数下是否退化为平凡界，不创建或修改研究项目。
 ```
 
-第一条命令检查程序、状态机和文档示例。第二条命令复算已保存的查新盲测回答，第三条命令核对证明漏洞检出盲测套件，三者均不发起新检索。新一轮查新测试请先读[隔离与复算说明](benchmarks/lattice-novelty-v1/reproduction.md)，证明漏洞盲测见[证明漏洞检出套件](benchmarks/lattice-proof-v1/README.md)。维护规则见 [AGENTS.md](AGENTS.md)。
+```text
+使用 crypto-verify，用 formal 扫描我的 Lean 4 证明文件是否存在 sorry/unsafe 并列出全部公理，同时核对定理量词。
+```
 
-工具检查文件一致性、依赖关系和已声明的条件。数学证明的有效性、文献检索是否充分，以及投稿政策是否允许当前的 AI 参与方式，都需要另行核查。系统不代为投稿。
+## 更多文档
+
+- 规范与协议：[文档索引](docs/README.md) · [Cogentic 适配](docs/cogentic-design.md) · [客户端设置](docs/agent-setup.md) · [协调器提示词](prompts/orchestrator.md) · [手工验收案例](examples/research-workflow/README.md)
+- 技能入口：[crypto-scholar（主流程）](.agents/skills/crypto-scholar/SKILL.md) · [crypto-verify（只读复核）](.agents/skills/crypto-verify/SKILL.md)
+- 开发与评测：维护规范、回归测试及盲测复算命令见 [AGENTS.md](AGENTS.md)。
+
+> 注：本地工具只校验文件、状态、数值/符号一致性与静态占位；数学证明正确性、文献检索充分性及目标会议/期刊的 AI 投稿政策仍需研究者在交付后做最终核查，系统不代为外发投稿。
