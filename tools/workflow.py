@@ -13,6 +13,7 @@ from checks import (
     novelty,
     rank,
     require,
+    scope_spec,
     string,
     strings,
 )
@@ -29,6 +30,7 @@ PHASE = {
 }
 DEAD_END_CATEGORIES = ("falsified", "method_failed", "insufficient_info")
 ROLE_PROMPTS = {
+    "scout": "prompts/discovery/topic-scout.md",
     "researcher": "prompts/research/researcher.md",
     "proof": "prompts/verification/proof-verifier.md",
     "adversary": "prompts/verification/counterexample-reviewer.md",
@@ -45,6 +47,7 @@ def initial(name):
     return {
         "project": name,
         "phase": "discover",
+        "scope": None,
         "batch": 1,
         "used": 0,
         "total": 0,
@@ -354,7 +357,13 @@ def apply(s, a, seal, *, replay=False):
         if phases:
             require(phase in phases.split(), f"{PHASE[phase]} 阶段不能执行 {op}")
 
-    if op == "offer":
+    if op == "scope":
+        check("domain user", "focus profiles constraints checklists", "discover choose")
+        payload = {k: v for k, v in a.items() if k != "op"}
+        s["scope"] = scope_spec(payload)
+        s["topics"] = []
+        s["phase"] = "discover"
+    elif op == "offer":
         check("topics", phases="discover choose")
         topics = rank(a["topics"], for_offer=not replay)
         for t in topics:
@@ -670,6 +679,52 @@ def _closure_deps(s, seeds):
     return sorted(seen)
 
 
+def _sanitized_scope(scope):
+    if not scope:
+        return None
+    return {
+        k: scope[k]
+        for k in ("domain", "focus", "profiles", "constraints", "checklists")
+        if k in scope
+    }
+
+
+def _domain_guides(scope, role):
+    profiles = (scope or {}).get("profiles") or []
+    if role == "scout":
+        guides = ["docs/topic-selection.md", "docs/novelty-review.md", "docs/domain-profiles.md"]
+    elif role == "novelty":
+        guides = ["docs/novelty-review.md", "docs/domain-profiles.md"]
+    elif role in ("researcher", "proof", "adversary", "cross", "lemma"):
+        guides = ["docs/cryptography-verification.md", "docs/domain-profiles.md"]
+    elif role in ("referee", "auditor"):
+        guides = ["docs/publication.md", "docs/cryptography-verification.md", "docs/domain-profiles.md"]
+    else:
+        guides = ["docs/research-rounds.md"]
+    if "lattice" in profiles and role != "advisor":
+        guides.append("docs/lattice-cryptography.md")
+    return guides
+
+
+def _recommended_tools(scope, role):
+    profiles = (scope or {}).get("profiles") or []
+    tools = []
+    if role == "scout":
+        tools.append("rank")
+    elif role == "novelty":
+        tools.extend(("novelty", "bound"))
+    elif role in ("researcher", "proof", "adversary", "cross", "lemma", "referee"):
+        tools.append("bound")
+    elif role == "auditor":
+        tools.append("audit-manuscript")
+    if role in ("researcher", "proof", "adversary", "cross", "lemma", "referee"):
+        if "lattice" in profiles:
+            tools.append("lattice")
+        if not profiles or any(p != "lattice" for p in profiles):
+            tools.append("crypto")
+    return tools
+
+
 def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=None):
     """Build a sanitized, role-scoped task packet without leaking coordinator notes or hidden reviews."""
     require(role in ROLE_PROMPTS, f"不支持的角色 {role}，可选 {sorted(ROLE_PROMPTS)}")
@@ -678,6 +733,9 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
         "prompt": ROLE_PROMPTS[role],
         "project": s["project"],
         "phase": PHASE[s["phase"]],
+        "scope": _sanitized_scope(s.get("scope")),
+        "domain_guides": _domain_guides(s.get("scope"), role),
+        "recommended_tools": _recommended_tools(s.get("scope"), role),
         "allowed_files": [],
         "forbidden": ["note"],
         "excluded_contexts": [],
@@ -690,6 +748,32 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
 
     sel = s["selection"] or {}
     topic_id = sel.get("topic")
+
+    if role == "scout":
+        sources = []
+        for key, node in _active_nodes(s, "S"):
+            add_file(node["file"])
+            sources.append({"id": key, "file": node["file"], "location": node["location"]})
+        dead_ends = []
+        for key, node in _active_nodes(s, "D"):
+            add_file(node["file"])
+            dead_ends.append(
+                {
+                    "id": key,
+                    "category": node["category"],
+                    "summary": node["summary"],
+                    "reopen_if": node["reopen_if"],
+                    "modes": node.get("modes", []),
+                    "file": node["file"],
+                }
+            )
+        packet["forbidden"].extend(["other_unfrozen_drafts", "author_self_assessment"])
+        packet["context"] = {
+            "sources": sources,
+            "dead_ends": dead_ends,
+            "previous_topics": [t["id"] for t in s["topics"]],
+        }
+        return packet
 
     if role == "researcher":
         r = _resolve_round(s, round_id)

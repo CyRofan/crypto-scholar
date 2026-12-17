@@ -2,7 +2,7 @@
 
 **A Multi-Agent Research Harness for Cryptography**
 
-在 Codex Desktop 或 Antigravity Desktop 中组织格基公钥密码研究。桌面模型负责检索、推理和评审，本地 Python 工具管理研究进度、证据版本和复核记录。你负责选择课题、确认核心贡献的变化，以及最终的学术审核与投稿。
+在 Codex Desktop 或 Antigravity Desktop 中组织**任意指定方向**的密码学研究。你可以在提示词中直接指定大方向（如零知识证明、对称密码分析、多方安全计算、后量子密码、全同态加密、实现安全、基础理论等）或更细的子方向（如折叠方案递归开销、Poseidon2 代数分析、格基门限签名、抗量子 PAKE 形式化验证）。桌面模型负责检索、推理和评审，本地 Python 工具管理研究方向边界、进度、证据版本和复核记录。你负责指定方向、选择课题、确认核心贡献的变化，以及最终的学术审核与投稿。
 
 项目借鉴 [Cogentic 的多轮探索与独立复核机制](docs/cogentic-design.md)。每个创新点都要检查已有定理的隐含推论、通用转换及跨论文组合。若已有结果覆盖核心贡献，协调器会保留依据，重新提出候选题，等你选择。
 
@@ -29,19 +29,25 @@
 
 正确组合得到 `a ≤ 3c + 3d + e`。要得到更强的结论，还需说明如何消去 `3d`。
 
-### 启动真实选题
+### 启动真实选题（指定大方向或更细方向）
 
-将下面的文本发给桌面端。
+将下面的文本发给桌面端，按需要替换第一行的大方向或细分方向。
 
 ```text
-使用 crypto-scholar 启动格基公钥密码选题。
-允许检索公开文献、在本项目内记录进度并调用原生子代理独立复核。
+使用 crypto-scholar 启动选题，研究方向：零知识证明与可验证计算，进一步聚焦基于折叠方案（folding schemes）的多实例递归证明开销。
+聚焦理论构造与紧致可靠性分析，排除纯 GPU 工程优化。
+允许检索公开文献、在本项目内记录研究范围与进度并调用原生子代理独立复核。
 检查直接重复、隐含推论、通用转换及多篇论文组合。
 推荐最多三个稳健题和一个高风险题，注明证据缺口与最快否定检验。
-返回项目名和候选版本，等待我选择。
+返回项目名、已登记的研究范围和候选版本，等待我选择。
 ```
 
-首次启动后，核对返回的项目名、带版本的课题编号和 `runs/<项目名>/STATE.md`。有合格候选时应显示“待选择”，第 1 批已用 0 轮。若全部被排除，应收到排除理由，阶段仍为“发现”。
+你也可以只给大方向，或换成其他任意细分方向，例如：
+
+- **大方向示例**：`使用 crypto-scholar 启动对称密码分析方向选题……` / `使用 crypto-scholar 启动多方安全计算（MPC）方向选题……` / `使用 crypto-scholar 启动后量子公钥密码方向选题……`
+- **更细方向示例**：`使用 crypto-scholar 启动选题，方向：格基公钥密码，聚焦非零解密错误下 KEM 的 QROM 紧致归约……` / `使用 crypto-scholar 启动选题，方向：对称密码，聚焦 Poseidon2/Anemoi 等 ZK 友好哈希的代数分析……` / `使用 crypto-scholar 启动选题，方向：同源密码，聚焦 SQIsign 类签名的安全归约与参数优化……`
+
+协调器会把你的方向与边界通过 `scope` 事件写入项目状态，并按[领域画像手册](docs/domain-profiles.md)自动为各独立子代理匹配验证规范、细分必查项与只读数值工具（`bound`、`crypto`、`lattice`）。首次启动后，核对返回的项目名、研究范围、带版本的课题编号和 `runs/<项目名>/STATE.md`。有合格候选时应显示“待选择”，第 1 批已用 0 轮。若全部被排除，应收到排除理由，阶段仍为“发现”。
 
 ## 管理一次研究
 
@@ -49,6 +55,7 @@
 
 | 操作 | 桌面聊天示例 |
 |---|---|
+| 调整方向 | 使用 crypto-scholar，把 demo 的研究方向收窄到折叠方案递归验证，重新扫描并给出候选。 |
 | 确认课题 | 使用 crypto-scholar，选择 demo 的 T02@1，按均衡模式研究并独立复核。 |
 | 检查进度 | 使用 crypto-verify，检查 demo 的状态与证据完整性，列出阻塞项。 |
 | 中断后继续 | 使用 crypto-scholar，核对 demo 检查点，继续本批未完成的步骤。 |
@@ -62,12 +69,12 @@
 
 | 位置 | 内容 |
 |---|---|
-| [docs/](docs/README.md) | 架构、选题评分、查新、复核、状态和投稿规范 |
+| [docs/](docs/README.md) | 架构、选题评分、查新、通用验证与领域画像、复核、状态和投稿规范 |
 | [prompts/](prompts/orchestrator.md) | 协调器与按任务加载的角色提示词 |
 | [templates/](templates/README.md) | 选题、推导、实验、证据与评审模板 |
 | [tools/](tools/) | 本地状态工具、工作流和确定性检查 |
 | [examples/](examples/research-workflow/README.md) | 可直接交给桌面模型的手工验收案例 |
-| [benchmarks/](benchmarks/lattice-novelty-v1/README.md) | 论文查新（`lattice-novelty-v1`）与[证明漏洞检出](benchmarks/lattice-proof-v1/README.md)评测、原始回答与评分程序 |
+| [benchmarks/](benchmarks/lattice-novelty-v1/README.md) | 格密码基线评测：论文查新（`lattice-novelty-v1`）与[证明漏洞检出](benchmarks/lattice-proof-v1/README.md)盲测套件、原始回答与评分程序 |
 | [tests/](tests/) | 离线回归测试，研究记录只写入临时目录 |
 
 ## 本地验证与迭代

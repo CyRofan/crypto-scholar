@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import harness
-from checks import FINAL, LAYERS, REFEREES, bound, lattice, novelty, rank
+from checks import DOMAIN_PROFILES, FINAL, LAYERS, REFEREES, bound, crypto, lattice, novelty, rank, scope_spec
 
 
 def findings():
@@ -339,6 +339,114 @@ class Checks(unittest.TestCase):
         self.assertEqual(pconv["variance"], "1")
         with self.assertRaises(ValueError):
             lattice({"mode": "convolution", "distribution": {"type": "pmf", "weights": {"0": "1/2"}}, "copies": 1})
+
+    def test_scope_spec_and_crypto_checks(self):
+        # Broad and fine-grained scope validation.
+        broad = scope_spec({"domain": "对称密码分析", "user": "研究对称密码分析方向"})
+        self.assertEqual(broad["domain"], "对称密码分析")
+        fine = scope_spec(
+            {
+                "domain": "零知识证明",
+                "focus": "折叠方案多实例递归验证",
+                "profiles": ["zk", "lattice"],
+                "constraints": "聚焦理论证明，不做 GPU 工程优化",
+                "checklists": ["核对 Schwartz-Zippel 域大小", "核对跨步范数增长"],
+                "user": "聚焦折叠方案多实例递归验证",
+            }
+        )
+        self.assertEqual(fine["profiles"], ["zk", "lattice"])
+        self.assertIn("zk", DOMAIN_PROFILES)
+        with self.assertRaises(ValueError):
+            scope_spec({"domain": "零知识证明", "profiles": ["unknown-profile"], "user": "x"})
+        with self.assertRaises(ValueError):
+            scope_spec({"domain": "零知识证明", "profiles": [], "user": "x"})
+
+        # field_group: Goldilocks prime (2^64 - 2^32 + 1) has exact 2-adicity 32.
+        fg_ok = crypto(
+            {
+                "mode": "field_group",
+                "modulus": 18446744069414584321,
+                "two_adicity": 32,
+                "require_prime": True,
+            }
+        )
+        self.assertTrue(fg_ok["ok"])
+        self.assertTrue(fg_ok["modulus_is_prime"])
+        self.assertEqual(fg_ok["modulus_two_adicity"], 32)
+        self.assertTrue(fg_ok["two_adicity_ok"])
+
+        # field_group failure: insufficient 2-adicity & bad cofactor & composite order.
+        fg_bad = crypto(
+            {
+                "mode": "field_group",
+                "modulus": 17,
+                "order": 15,
+                "cofactor": 2,
+                "group_size": 32,
+                "two_adicity": 8,
+                "target_bits": 128,
+            }
+        )
+        self.assertFalse(fg_bad["ok"])
+        joined = "\n".join(fg_bad["issues"])
+        self.assertIn("Pohlig-Hellman", joined)
+        self.assertIn("整除", joined)
+        self.assertIn("2-adic", joined)
+        self.assertIn("低于目标", joined)
+
+        # birthday & sponge checks.
+        b_ok = crypto(
+            {
+                "mode": "birthday",
+                "domain_bits": 256,
+                "queries": "2^64",
+                "target_bits": 128,
+                "sponge_capacity_bits": 256,
+            }
+        )
+        self.assertTrue(b_ok["ok"])
+        self.assertEqual(b_ok["sponge"]["generic_security_bits"], 128.0)
+
+        b_bad = crypto(
+            {
+                "mode": "birthday",
+                "domain_bits": 128,
+                "queries_log2": 64,
+                "target_bits": 64,
+                "sponge_capacity_bits": 128,
+            }
+        )
+        self.assertFalse(b_bad["ok"])
+        self.assertTrue(any("生日" in msg for msg in b_bad["issues"]))
+        self.assertTrue(any("海绵" in msg for msg in b_bad["issues"]))
+
+        # soundness checks: Schwartz-Zippel + parallel repetition + Fiat-Shamir.
+        s_ok = crypto(
+            {
+                "mode": "soundness",
+                "components": [
+                    {"name": "sumcheck", "degree": 3, "field_size": "2^128", "multiplier": 20},
+                    {"name": "fri", "probability": "1/2", "repetitions": 128},
+                ],
+                "fiat_shamir_queries": "2^32",
+                "target_bits": 80,
+            }
+        )
+        self.assertTrue(s_ok["ok"])
+        self.assertLessEqual(s_ok["fiat_shamir_soundness"]["log2"], -80.0)
+
+        s_bad = crypto(
+            {
+                "mode": "soundness",
+                "components": [{"name": "small_field", "degree": 4, "field_size": "2^32"}],
+                "fiat_shamir_queries": "2^16",
+                "target_bits": 40,
+            }
+        )
+        self.assertFalse(s_bad["ok"])
+        self.assertTrue(any("可靠性误差" in msg for msg in s_bad["issues"]))
+        with self.assertRaises(ValueError):
+            crypto({"mode": "unknown"})
 
 
 class Project(unittest.TestCase):
@@ -1482,6 +1590,127 @@ class Project(unittest.TestCase):
         ):
             self.assertIn(needle, joined)
         self.assertTrue(any("Overfull" in w for w in dirty["warnings"]))
+
+    def test_scope_event_pack_routing_and_cli_crypto(self):
+        # Legacy project without scope keeps STATE.md valid and scope=None.
+        initial_state = self.read("verify")
+        self.assertTrue(initial_state["ok"])
+        self.assertIsNone(initial_state["scope"])
+
+        # Register broad + fine-grained scope in discover phase.
+        self.commit(
+            {
+                "op": "scope",
+                "domain": "零知识证明与可验证计算",
+                "focus": "折叠方案的多实例递归验证开销",
+                "profiles": ["zk"],
+                "constraints": "聚焦理论归约与可靠性分析，排除纯 GPU 工程加速",
+                "checklists": ["检查 Schwartz-Zippel 域大小", "核对多轮 Fiat-Shamir 轮间可靠性"],
+                "user": "研究折叠方案的多实例递归验证开销",
+            }
+        )
+        st = self.read("status")
+        self.assertTrue(st["ok"])
+        self.assertEqual(st["scope"]["domain"], "零知识证明与可验证计算")
+        self.assertEqual(st["scope"]["focus"], "折叠方案的多实例递归验证开销")
+        self.assertEqual(st["scope"]["profiles"], ["zk"])
+        state_md = (self.root / "STATE.md").read_text(encoding="utf-8")
+        self.assertIn("零知识证明与可验证计算 / 折叠方案的多实例递归验证开销", state_md)
+        self.assertIn("核对多轮 Fiat-Shamir 轮间可靠性", state_md)
+
+        # Scout pack exposes scope, guides (without lattice doc), and active sources/dead-ends, hiding note.
+        self.put("source.md")
+        self.commit(
+            {"op": "note", "text": "SECRET_SCOPE_NOTE"},
+            {"op": "register", "id": "S01@1", "file": "source.md", "deps": [], "location": "ePrint 2025/001"},
+        )
+        p_scout = harness.pack(self.base, self.name, "scout")
+        self.assertTrue(p_scout["ok"])
+        self.assertEqual(p_scout["scope"]["profiles"], ["zk"])
+        self.assertIn("docs/domain-profiles.md", p_scout["domain_guides"])
+        self.assertNotIn("docs/lattice-cryptography.md", p_scout["domain_guides"])
+        self.assertNotIn("SECRET_SCOPE_NOTE", json.dumps(p_scout))
+        self.assertIn("source.md", p_scout["allowed_files"])
+
+        # Offer a topic, then refine scope in choose phase -> clears old topics and returns to discover.
+        self.commit({"op": "offer", "topics": [topic("T01@1")]})
+        self.assertEqual(self.read("verify")["phase"], "待选择")
+        self.commit(
+            {
+                "op": "scope",
+                "domain": "后量子零知识证明",
+                "focus": "基于格的折叠方案递归开销",
+                "profiles": ["zk", "lattice"],
+                "checklists": ["核对折叠范数增长", "核对挑战集可逆性"],
+                "user": "改为基于格的折叠方案",
+            }
+        )
+        after_narrow = self.read("status")
+        self.assertEqual(after_narrow["phase"], "发现")
+        self.assertEqual(after_narrow["state"]["topics"], [])
+
+        # Re-offer with new version, select, begin round, and confirm pack routes lattice + zk guides/tools.
+        self.commit(
+            {"op": "offer", "topics": [topic("T02@1")]},
+            {"op": "select", "topic": "T02@1", "user": "选 T02@1", "commitment": "格折叠范数界", "target": "CRYPTO"},
+        )
+        # Updating scope during research is rejected until reselect.
+        self.reject({"op": "scope", "domain": "对称密码", "user": "中途切换"})
+        self.commit({"op": "begin", "routes": {"A": "C01@1"}})
+        self.put("r1-a.md")
+        self.commit({"op": "step", "step": "A.draft", "file": "r1-a.md", "context": "auth-a"})
+        p_proof = harness.pack(self.base, self.name, "proof", route="A")
+        self.assertTrue(p_proof["ok"])
+        self.assertIn("docs/cryptography-verification.md", p_proof["domain_guides"])
+        self.assertIn("docs/lattice-cryptography.md", p_proof["domain_guides"])
+        self.assertIn("lattice", p_proof["recommended_tools"])
+        self.assertIn("crypto", p_proof["recommended_tools"])
+        self.assertEqual(p_proof["scope"]["checklists"], ["核对折叠范数增长", "核对挑战集可逆性"])
+
+        # After aborting round and reselect, scope can be changed again for a new direction.
+        self.put("r1-abort.md")
+        self.commit(
+            {"op": "abort", "file": "r1-abort.md", "reason": "改换方向"},
+            {"op": "reselect", "reason": "转向对称密码分析"},
+            {
+                "op": "scope",
+                "domain": "对称密码分析",
+                "focus": "Poseidon2 代数分析",
+                "profiles": ["symmetric", "zk"],
+                "user": "转向 Poseidon2 代数分析",
+            },
+        )
+        self.assertEqual(self.read("verify")["scope"]["domain"], "对称密码分析")
+
+        # CLI smoke test for crypto subcommand and pack --role scout.
+        cli_crypto = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "tools/harness.py"), "crypto"],
+            input=json.dumps({"mode": "birthday", "domain_bits": 256, "queries": "2^64", "target_bits": 128}),
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(cli_crypto.returncode, 0, cli_crypto.stderr)
+        self.assertTrue(json.loads(cli_crypto.stdout)["ok"])
+        cli_scout = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(ROOT / "tools/harness.py"),
+                "--root",
+                str(self.base),
+                "pack",
+                self.name,
+                "--role",
+                "scout",
+            ],
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(cli_scout.returncode, 0, cli_scout.stderr)
+        scout_json = json.loads(cli_scout.stdout)
+        self.assertEqual(scout_json["scope"]["focus"], "Poseidon2 代数分析")
 
 
 if __name__ == "__main__":

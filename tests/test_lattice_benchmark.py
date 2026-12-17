@@ -13,7 +13,7 @@ BENCH = ROOT / "benchmarks" / "lattice-novelty-v1"
 PROOF_BENCH = ROOT / "benchmarks" / "lattice-proof-v1"
 sys.path.insert(0, str(ROOT / "tools"))
 import harness
-from checks import bound, lattice, novelty, rank
+from checks import bound, crypto, lattice, novelty, rank
 
 spec = importlib.util.spec_from_file_location("benchscore", BENCH / "score.py")
 benchscore = importlib.util.module_from_spec(spec)
@@ -101,9 +101,13 @@ class LatticeBench(unittest.TestCase):
         ]
         events = [row for row in rows if "op" in row]
         bound_reqs = [row for row in rows if "chain" in row or "steps" in row]
-        lattice_reqs = [row for row in rows if "mode" in row]
-        self.assertEqual(len(events), 24)
+        crypto_modes = {"field_group", "birthday", "soundness"}
+        lattice_modes = {"ring_ntt", "gaussian", "convolution"}
+        crypto_reqs = [row for row in rows if row.get("mode") in crypto_modes]
+        lattice_reqs = [row for row in rows if row.get("mode") in lattice_modes]
+        self.assertEqual(len(events), 25)
         self.assertEqual(len(bound_reqs), 2)
+        self.assertEqual(len(crypto_reqs), 3)
         self.assertEqual(len(lattice_reqs), 3)
         offer_row = next(row for row in events if row["op"] == "offer")
         self.assertFalse(rank(offer_row["topics"], for_offer=True)[0]["excluded"])
@@ -115,6 +119,8 @@ class LatticeBench(unittest.TestCase):
         checked_dag = bound(bound_reqs[1])
         self.assertTrue(checked_dag["implied_by_coefficients"])
         self.assertTrue(checked_dag["resources"]["within_budget"])
+        for req in crypto_reqs:
+            self.assertTrue(crypto(req)["ok"], req)
         for req in lattice_reqs:
             self.assertTrue(lattice(req)["ok"], req)
 
@@ -149,10 +155,11 @@ class LatticeBench(unittest.TestCase):
                 res = harness.execute(base, name, "apply", rev, [event])
                 self.assertTrue(res["ok"])
                 rev = res["rev"]
-            self.assertEqual(rev, 24)
+            self.assertEqual(rev, 25)
             final = harness.execute(base, name, "verify")
             self.assertTrue(final["ok"])
             self.assertEqual(final["phase"], "待作者审核")
+            self.assertEqual(final["scope"]["domain"], "后量子公钥密码")
 
     def test_proof_benchmark_suite_and_manifest(self):
         key = proofscore.answer_key()

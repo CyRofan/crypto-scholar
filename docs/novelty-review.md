@@ -5,8 +5,12 @@
 ## 建立可以复核的文献集
 
 - 先把命题拆成原语、构造接口、假设与分布、量词、安全游戏、敌手能力、模型、参数域、优势界、时间与查询资源、正确性和成本向量。每个可拆分的创新点单独编号。
-- 至少走两条不同的检索路径。主题路径搜索原语、假设、性质和同义词。工具路径搜索不带“lattice”的一般定理、compiler、transform、framework、tightness、lower bound、errata 等。用标题与作者查后续版本和引用它的工作。
-- 例如在 KEM 题中交叉搜索 `"implicit rejection" KEM reduction`、`"deterministic encryption" rigidity`、`"Fujisaki Okamoto" correctness failure tight QROM`。另查显式拒绝、不同哈希输入与多用户版本。签名题检查 Fiat–Shamir 变体、承诺条件、提取、重编程和拒绝采样。IBE/ABE 排查一般转换、选择性与自适应安全的差别。
+- 至少走两条不同的检索路径。主题路径按当前研究方向（`scope.domain` / `scope.focus`）搜索原语、假设、攻击技术、性质和同义词。工具路径刻意去掉具体子方向标签（如不带“lattice”“isogeny”“SNARK”“AES”“MPC”等），搜索一般定理、compiler、transform、framework、generic attack、tightness、lower bound、impossibility、errata 等。用标题与作者查后续版本和引用它的工作。
+- 按方向组合交叉关键词示例：
+  - 公钥与后量子（如 KEM/签名/IBE/ABE）：`"implicit rejection" KEM reduction`、`"Fujisaki Okamoto" correctness failure tight QROM`、Fiat–Shamir 变体与提取/重编程条件、选择性与自适应安全通用转换。
+  - 零知识与可验证计算：folding / accumulation compiler、IOP-to-SNARK transform、round-by-round soundness、Fiat–Shamir state restoration、polynomial commitment batching。
+  - 对称密码设计与分析：indifferentiability / sponge capacity bound、impossible differential / integral / algebraic / Gröbner basis generic complexity、tweakable / beyond-birthday-bound mode。
+  - 多方计算与协议：UC composition / round-compression compiler、malicious-to-semi-honest compiler、threshold / PAKE generic transformation 与并发下界。
 - 从 [IACR ePrint](https://eprint.iacr.org/)、[DBLP](https://dblp.org/)、[arXiv](https://arxiv.org/)、正式出版物和作者主页核对出处。索引、摘要和搜索片段仅提供线索。对应同一工作合并版本，保留有实质差异的旧版和更正说明。
 - 对最接近的工作及关键转换都检查前后向引用、勘误和附录。两轮扩展未新增实质候选时可记录暂时收敛。受限中止需列出未检索范围、缺失原文及具体影响。不可把查询失败记作零命中。
 

@@ -17,7 +17,7 @@ python3 -B tools/harness.py audit-manuscript demo --id M01@1
 新建时才运行 `python3 -B tools/harness.py init demo`。成功时 `phase` 为“发现”，`rev=0`，`remaining=3`。已有目录不会被覆盖。
 
 - 项目名只传 `demo`，对应 `runs/demo/`。首字符用字母、数字或下划线，可含中文、点和连字符，最长 96 个字符，末尾不能是点。指定其他父目录时把 `--root 父目录` 放在子命令之前，每次保持一致。旧的纯 Markdown 项目需先核对原始证据，不能直接当作已登记项目。
-- `verify` 只读重放日志，检查事件、依赖、文件 SHA-256 与 STATE 视图。`ok=true` 表示记录一致。阶段、疑点、实际报告内容和是否允许投稿必须另查。`status` 还返回完整状态。两者都含交接备注，盲审时仅由协调器检查，再通过只读命令 `pack demo --role <角色> [--round R001] [--route A] [--target 编号] [--referee-role correctness|novelty|fit]` 按角色白名单生成隔离任务包。`pack` 先验项目完整性，返回 `prompt`、`allowed_files`、`excluded_contexts` 与 `context`，自动隐藏 `note`、兄弟路线未验证草稿及其他审稿意见。可选角色：`researcher`、`proof`、`adversary`、`cross`、`novelty`、`advisor`、`referee`、`auditor`、`lemma`。
+- `verify` 只读重放日志，检查事件、依赖、文件 SHA-256 与 STATE 视图。`ok=true` 表示记录一致。阶段、研究方向 `scope`、疑点、实际报告内容和是否允许投稿必须另查。`status` 还返回完整状态。两者都含交接备注，盲审时仅由协调器检查，再通过只读命令 `pack demo --role <角色> [--round R001] [--route A] [--target 编号] [--referee-role correctness|novelty|fit]` 按角色白名单生成隔离任务包。`pack` 先验项目完整性，返回 `prompt`、`scope`、`domain_guides`、`recommended_tools`、`allowed_files`、`excluded_contexts` 与 `context`，自动隐藏 `note`、兄弟路线未验证草稿及其他审稿意见。可选角色：`scout`、`researcher`、`proof`、`adversary`、`cross`、`novelty`、`advisor`、`referee`、`auditor`、`lemma`。
 - `apply demo --at N` 从标准输入或 `--input 路径` 读取单个 JSON 对象或非空数组。N 是刚读到的 rev。整批校验通过才写日志，每个事件使 rev 增加 1。成功后以返回的 rev 为准。不要编造用户选择、补证或继续授权。
 - 日志与 `STATE.md` 分两次写入。命令被中断时，先复查 rev 和已完成步骤，避免重复提交。仅视图有误时用 `python3 -B tools/harness.py sync demo --at N` 重建，原有差异视图会另存备份。日志或证据异常按[恢复流程](project-state.md)处理。
 - `file`、`pdf`、`manuscript.source` 和 `raw` 数组中的文件名均相对于**研究项目目录**。`paths[].source` 填来源编号（如 `S01@1`）。先保存证据再登记。文件须非空，路径不能含隐藏分量、上级跳转、符号链接，也不能指向根目录的 `STATE.md`。Markdown 不能残留模板占位符，JSON 须格式合法且无重复键。
@@ -25,18 +25,21 @@ python3 -B tools/harness.py audit-manuscript demo --id M01@1
 
 ## 选题、签发与结算
 
-下面以新建的 demo 为例，展示从登记来源、候选表到审计的事件顺序。先创建实际证据文件，不能用示例占位内容充当审查或授权。每个 JSONL 代码块中，一行代表一个事件，逐条交给 `apply` 并使用最新 rev。`--input` 接受单个 JSON 对象或数组，不直接接受多行 JSONL。以下主线在空项目中依次提交共 24 个事件。
+下面以新建的 demo 为例，展示从登记研究方向 `scope`、登记来源、候选表到审计的事件顺序。先创建实际证据文件，不能用示例占位内容充当审查或授权。每个 JSONL 代码块中，一行代表一个事件，逐条交给 `apply` 并使用最新 rev。`--input` 接受单个 JSON 对象或数组，不直接接受多行 JSONL。以下主线在空项目中依次提交共 25 个事件。
 
 ```sh
 python3 -B tools/harness.py apply demo --at 0 <<'JSON'
-{"op":"register","id":"S01@1","file":"sources/S01-v1.md","deps":[],"location":"原文 URL、修订日期、页码与定理号"}
+{"op":"scope","domain":"后量子公钥密码","focus":"非零解密错误下的 KEM 紧致归约","profiles":["public-key","lattice"],"constraints":"聚焦理论归约与精确误差界，不做纯硬件实现","checklists":["核对拒绝语义与重加密条件","核对 ROM/QROM 查询计数"],"user":"研究后量子 KEM 在非零解密错误下的紧致归约"}
 JSON
 python3 -B tools/harness.py apply demo --at 1 <<'JSON'
+{"op":"register","id":"S01@1","file":"sources/S01-v1.md","deps":[],"location":"原文 URL、修订日期、页码与定理号"}
+JSON
+python3 -B tools/harness.py apply demo --at 2 <<'JSON'
 {"op":"offer","topics":[{"id":"T01@1","title":"同一安全游戏下改进损失","scores":[4,4,3,5,3,4],"novelty":"clear","risk":false,"test":"代入最强界","stop":"已被通用变换覆盖","file":"topics/T01-v1.md","audit":{"file":"novelty/T01-v1.md","context":"novelty-0","independent":true},"scope":"已核对同类方案、一般转换和后续版本，剩余贡献是允许非零错误","paths":[{"kind":"transform","source":"S01@1","locator":"修订本定理 3","mapping":"转换要求完美正确，候选允许小概率错误","result":"blocked","gap":"无法从非零错误推出完美正确性"}]}]}
 JSON
 ```
 
-来源节点 `S` 可在发现和待选择阶段提前登记。新提交的 `offer` 会核对 `paths[].source` 均已登记有效；`clear` 课题除 `paths` 和 `scope` 外，还须附独立查新报告 `audit`（`file`、`context`、`independent=true`，且报告文件不能是课题档案本身）。`rank` 从标准输入或 `--input` 只读取上面的 topics 数组，不检查文件或已登记来源。可把返回的 topics 直接交给 offer，工具会重算 score 和 excluded，核对实际档案。课题内容、评分依据、查新报告或档案变更必须升版，禁止沿用旧 ID。六项评分顺序见[选题规范](topic-selection.md)。四种 novelty 值为 clear（已查范围未发现覆盖）、unknown（尚未排除）、partial（部分覆盖）、covered（已覆盖）。unknown 还要给 `doubt` 具体疑点。得分和查新标记须有证据。本例 `offer` 后应停在“待选择”，得分 77，剩余 3 轮。实际获得用户选择后才能提交 `select`；若所引来源在待选择期间被撤回，将拒绝选定该课题。下面假设进一步查证时出现了新疑点。
+`scope` 事件用于锁定用户在提示词中指定的大方向（`domain`，必填）及可选的更细方向（`focus`）、适用的[领域画像](domain-profiles.md)数组（`profiles`，可多选，支持 `lattice`、`public-key`、`symmetric`、`zk`、`mpc-protocols`、`fhe-advanced`、`implementation`、`foundations`、`custom`）、边界约束（`constraints`）、细分方向专项必查项（`checklists`）与用户原话（`user`，必填）。`scope` 仅在发现与待选择阶段允许提交或调整；在待选择阶段调整 `scope` 会清空旧候选并返回发现阶段重新选题。研究开始后若要更换方向，须先 `reselect` 回到发现阶段。历史无 `scope` 事件的旧日志仍可按原语义完整重放。来源节点 `S` 可在发现和待选择阶段提前登记。新提交的 `offer` 会核对 `paths[].source` 均已登记有效；`clear` 课题除 `paths` 和 `scope` 外，还须附独立查新报告 `audit`（`file`、`context`、`independent=true`，且报告文件不能是课题档案本身）。`rank` 从标准输入或 `--input` 只读取上面的 topics 数组，不检查文件或已登记来源。可把返回的 topics 直接交给 offer，工具会重算 score 和 excluded，核对实际档案。课题内容、评分依据、查新报告或档案变更必须升版，禁止沿用旧 ID。六项评分顺序见[选题规范](topic-selection.md)。四种 novelty 值为 clear（已查范围未发现覆盖）、unknown（尚未排除）、partial（部分覆盖）、covered（已覆盖）。unknown 还要给 `doubt` 具体疑点。得分和查新标记须有证据。本例 `offer` 后应停在“待选择”，得分 77，剩余 3 轮。实际获得用户选择后才能提交 `select`；若所引来源在待选择期间被撤回，将拒绝选定该课题。下面假设进一步查证时出现了新疑点。
 
 ```jsonl
 {"op":"select","topic":"T01@1","user":"用户实际选题原话","commitment":"固定游戏 G 和基线 B，改善查询损失","target":"暂定 PKC"}
@@ -108,7 +111,7 @@ JSON
 | 暂停和恢复 | `{"op":"pause","reason":"待独立复核"}` 与 `{"op":"resume"}`，中断未进入暂停时直接补未完步骤 |
 | 纯文字返修 | `{"op":"revise","reason":"解释优势界"}`，每次重新提交新 M 版本及评审，修订计数按本次选题累计，`reopen` 和 `resume` 不会清零 |
 | 返回研究 | `{"op":"reopen","reason":"新增技术缺口"}`，失效的节点还须 withdraw |
-| 重新选题 | `{"op":"reselect","reason":"核心已被覆盖"}`，先结算或中止活跃轮次，再提交新题并等用户选择 |
+| 重新选题 | `{"op":"reselect","reason":"核心已被覆盖"}`，先结算或中止活跃轮次，可按需用 `scope` 调整方向，再提交新题并等用户选择 |
 | 终止 | `{"op":"end","reason":"实际原因"}`，保留记录。终止后只允许撤回旧节点，无法用 `resume` 复活 |
 
 ## 只读数值检查
@@ -128,6 +131,20 @@ JSON
 ```
 
 输出 `implied_by_coefficients=false` 不证明目标为假，`true` 也不证明定理本身可用。
+
+跨方向密码学参数的只读确定性核验使用 `crypto` 子命令，支持三种模式：`field_group`（素域/群阶素性、余因子整除、FFT/FRI 所需 2-adic 阶与通用群平方根安全比特）、`birthday`（生日碰撞界与海绵结构容量 $c/2$ 核验）与 `soundness`（Schwartz-Zippel、并行重复与单轮 Fiat-Shamir 可靠性误差精确有理数合成）：
+
+```sh
+python3 -B tools/harness.py crypto <<'JSON'
+{"mode":"field_group","modulus":18446744069414584321,"two_adicity":32,"require_prime":true}
+JSON
+python3 -B tools/harness.py crypto <<'JSON'
+{"mode":"birthday","domain_bits":256,"queries":"2^64","target_bits":128,"sponge_capacity_bits":256}
+JSON
+python3 -B tools/harness.py crypto <<'JSON'
+{"mode":"soundness","components":[{"name":"sumcheck","degree":3,"field_size":"2^128","multiplier":20},{"name":"fri_query","probability":"1/2","repetitions":128}],"fiat_shamir_queries":"2^32","target_bits":80}
+JSON
+```
 
 格密码参数与有限分布的只读确定性核验使用 `lattice` 子命令，支持三种模式：`ring_ntt`（环次数、模数素性、完全/不完全 NTT 同余条件及字节大小）、`gaussian`（$\sigma$ 与 $s = \sqrt{2\pi}\sigma$ 口径换算、对照误差诊断及 Banaszczyk 尾界）与 `convolution`（$\mathrm{CBD}_\eta$、有界均匀及自定义有限 PMF 的精确卷积、并集界与独立同分布假设对照）：
 

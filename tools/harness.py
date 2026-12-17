@@ -15,6 +15,7 @@ from pathlib import Path
 from checks import (
     audit_manuscript_files,
     bound,
+    crypto,
     evidence,
     fields,
     lattice,
@@ -190,6 +191,7 @@ def summary(j, s):
         "rev": len(events),
         "phase": PHASE[s["phase"]],
         "last": events[-1]["time"] if events else j["header"]["created"],
+        "scope": s.get("scope"),
         "topic": (s["selection"] or {}).get("topic"),
         "batch": s["batch"],
         "used": s["used"],
@@ -216,6 +218,17 @@ def render(j, s):
         f"- 协调器交接　{s['note'] or '无'}",
         "",
     ]
+    if s.get("scope"):
+        sc = s["scope"]
+        heading = sc["domain"] + (f" / {sc['focus']}" if sc.get("focus") else "")
+        lines.extend([f"## 研究范围　{heading}", ""])
+        if sc.get("profiles"):
+            lines.append(f"- 领域画像　{', '.join(sc['profiles'])}")
+        if sc.get("constraints"):
+            lines.append(f"- 约束边界　{sc['constraints']}")
+        if sc.get("checklists"):
+            lines.append(f"- 专项必查　{'；'.join(sc['checklists'])}")
+        lines.extend([f"- 用户要求　{sc['user']}", ""])
     if s["selection"]:
         t = s["selection"]
         lines.extend(
@@ -406,6 +419,7 @@ def main():
         "novelty": novelty,
         "bound": bound,
         "lattice": lattice,
+        "crypto": crypto,
     }
     for cmd in (
         "init",

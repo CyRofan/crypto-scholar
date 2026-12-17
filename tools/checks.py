@@ -10,6 +10,17 @@ from pathlib import Path
 WEIGHTS = (25, 20, 20, 15, 10, 10)
 LAYERS = ("direct", "specialization", "transform", "composition", "residual")
 REFEREES = ("correctness", "novelty", "fit")
+DOMAIN_PROFILES = (
+    "lattice",
+    "public-key",
+    "symmetric",
+    "zk",
+    "mpc-protocols",
+    "fhe-advanced",
+    "implementation",
+    "foundations",
+    "custom",
+)
 FINAL = (
     "novelty",
     "policy",
@@ -68,6 +79,27 @@ def strings(items, field, minimum=0, maximum=None):
         string(item, field)
     require(len(set(items)) == len(items), f"{field} 不能重复")
     return items
+
+
+def scope_spec(data):
+    """Validate a project research-direction specification (broad domain and optional fine-grained focus)."""
+    fields(data, "domain user", "focus profiles constraints checklists")
+    out = {
+        "domain": string(data["domain"], "domain"),
+        "user": string(data["user"], "user"),
+    }
+    if "focus" in data:
+        out["focus"] = string(data["focus"], "focus")
+    if "profiles" in data:
+        profs = strings(data["profiles"], "profiles", 1)
+        for prof in profs:
+            require(prof in DOMAIN_PROFILES, f"未知领域画像 {prof}，可选 {list(DOMAIN_PROFILES)}")
+        out["profiles"] = profs
+    if "constraints" in data:
+        out["constraints"] = string(data["constraints"], "constraints")
+    if "checklists" in data:
+        out["checklists"] = strings(data["checklists"], "checklists", 1)
+    return out
 
 
 def digest(path):
@@ -804,6 +836,267 @@ def lattice(request):
         return out
 
     raise ValueError(f"未知 lattice 模式 {mode}，可选 ring_ntt、gaussian、convolution")
+
+
+def _pos_int_expr(value, field, *, minimum=1, max_exp=4096):
+    if type(value) is int:
+        require(value >= minimum, f"{field} 须为 >= {minimum} 的整数")
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        match = re.fullmatch(r"2\^(\d+)", text)
+        if match:
+            exp = int(match.group(1))
+            require(0 <= exp <= max_exp, f"{field} 的 2 的幂指数须在 0–{max_exp} 之间")
+            val = 1 << exp
+            require(val >= minimum, f"{field} 须为 >= {minimum} 的整数")
+            return val
+        if re.fullmatch(r"\d+", text):
+            val = int(text)
+            require(val >= minimum, f"{field} 须为 >= {minimum} 的整数")
+            return val
+    raise ValueError(f"{field} 须为正整数或 2^k 字符串")
+
+
+def _two_adicity(n):
+    if n <= 0:
+        return 0
+    k = 0
+    while n % 2 == 0:
+        n //= 2
+        k += 1
+    return k
+
+
+def _parse_prob(value, field):
+    if type(value) is int:
+        require(0 <= value <= 1, f"{field} 概率须在 [0, 1] 内")
+        return Fraction(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if "/" in text:
+            parts = text.split("/", 1)
+            num_s, den_s = parts[0].strip(), parts[1].strip()
+            require(re.fullmatch(r"\d+", num_s) is not None, f"{field} 分子非法")
+            num = int(num_s)
+            den = _pos_int_expr(den_s, f"{field} 分母")
+            frac = Fraction(num, den)
+            require(0 <= frac <= 1, f"{field} 概率须在 [0, 1] 内")
+            return frac
+        if re.fullmatch(r"[01]", text):
+            return Fraction(int(text))
+    raise ValueError(f"{field} 须为 [0, 1] 内的整数或分数字符串（分母支持 2^k）")
+
+
+def _format_prob(frac):
+    out = {"log2": _log2_ratio(frac.numerator, frac.denominator)}
+    if max(frac.numerator.bit_length(), frac.denominator.bit_length()) <= 512:
+        out["exact"] = str(frac)
+    else:
+        out["exact"] = None
+    return out
+
+
+def crypto(request):
+    """Deterministic checks for cross-domain crypto parameters: field/group, birthday/sponge, and soundness."""
+    require(isinstance(request, dict), "需要 JSON 对象")
+    mode = string(request.get("mode"), "mode")
+
+    if mode == "field_group":
+        fields(
+            request,
+            "mode modulus",
+            "order cofactor group_size two_adicity target_bits require_prime",
+        )
+        modulus = _pos_int_expr(request["modulus"], "modulus", minimum=2)
+        mod_prime = _is_prime(modulus)
+        mod_2ad = _two_adicity(modulus - 1)
+        issues = []
+        if "require_prime" in request:
+            require(type(request["require_prime"]) is bool, "require_prime 须为布尔值")
+            if request["require_prime"] and not mod_prime:
+                issues.append("modulus 不是素数")
+        out = {
+            "mode": mode,
+            "modulus_bits": modulus.bit_length(),
+            "modulus_is_prime": mod_prime,
+            "modulus_two_adicity": mod_2ad,
+        }
+        order = None
+        order_2ad = None
+        if "order" in request:
+            order = _pos_int_expr(request["order"], "order", minimum=2)
+            ord_prime = _is_prime(order)
+            order_2ad = _two_adicity(order - 1)
+            dl_bits = round(0.5 * math.log2(order), 4)
+            out.update(
+                order_bits=order.bit_length(),
+                order_is_prime=ord_prime,
+                order_two_adicity=order_2ad,
+                generic_dl_bits=dl_bits,
+            )
+            if not ord_prime:
+                issues.append("子群阶 order 不是素数，需核查 Pohlig-Hellman 分解风险")
+        if "group_size" in request:
+            gsize = _pos_int_expr(request["group_size"], "group_size", minimum=2)
+            out["group_size_bits"] = gsize.bit_length()
+            if order is not None:
+                if gsize % order != 0:
+                    issues.append("group_size 不能被子群阶 order 整除")
+                else:
+                    derived_cof = gsize // order
+                    out["derived_cofactor"] = derived_cof
+                    if "cofactor" in request:
+                        cof = _pos_int_expr(request["cofactor"], "cofactor", minimum=1)
+                        out["cofactor"] = cof
+                        if cof != derived_cof:
+                            issues.append(f"order * cofactor 与 group_size 不符（实际余因子 {derived_cof}）")
+        elif "cofactor" in request:
+            require(order is not None, "提供 cofactor 须同时提供 order")
+            cof = _pos_int_expr(request["cofactor"], "cofactor", minimum=1)
+            out["cofactor"] = cof
+            out["implied_group_size_bits"] = (order * cof).bit_length()
+        if "two_adicity" in request:
+            req_2ad = request["two_adicity"]
+            require(type(req_2ad) is int and req_2ad >= 1, "two_adicity 须为正整数")
+            checked_val = order_2ad if order is not None else mod_2ad
+            checked_target = "order - 1" if order is not None else "modulus - 1"
+            out["two_adicity_checked_on"] = checked_target
+            out["two_adicity_ok"] = checked_val >= req_2ad
+            if checked_val < req_2ad:
+                issues.append(
+                    f"{checked_target} 的 2-adic 阶为 {checked_val}，低于所需的 {req_2ad}"
+                )
+        if "target_bits" in request:
+            require(order is not None, "提供 target_bits 须同时提供 order")
+            tbits = _pos_float(request["target_bits"], "target_bits")
+            out["target_bits"] = tbits
+            if out["generic_dl_bits"] < tbits:
+                issues.append(
+                    f"通用离散对数平方根界 {out['generic_dl_bits']} 比特低于目标 {tbits} 比特"
+                )
+        out["ok"] = not issues
+        out["issues"] = issues
+        out["scope"] = "只校验素性、子群整除与余因子、2-adic FFT 阶及通用群平方根界，不替代数域筛法、配对嵌入度或具体曲线/同源密码分析"
+        return out
+
+    if mode == "birthday":
+        fields(
+            request,
+            "mode domain_bits",
+            "queries queries_log2 target_bits sponge_capacity_bits",
+        )
+        dbits = request["domain_bits"]
+        require(type(dbits) is int and 1 <= dbits <= 4096, "domain_bits 须为 1–4096 的整数")
+        require(
+            ("queries" in request) != ("queries_log2" in request),
+            "queries 与 queries_log2 须且仅须提供其一",
+        )
+        if "queries" in request:
+            q = _pos_int_expr(request["queries"], "queries", minimum=1)
+            q_log2 = math.log2(q)
+            if q == 1:
+                bound_log2 = None
+            else:
+                bound_log2 = round(min(0.0, math.log2(q) + math.log2(q - 1) - 1.0 - dbits), 4)
+        else:
+            q_log2 = request["queries_log2"]
+            require(
+                type(q_log2) in (int, float) and math.isfinite(q_log2) and 0 <= q_log2 <= 4096,
+                "queries_log2 须为 0–4096 的有限非负数",
+            )
+            q_log2 = float(q_log2)
+            bound_log2 = round(min(0.0, 2.0 * q_log2 - 1.0 - dbits), 4)
+        issues = []
+        threshold = round(dbits / 2.0, 4)
+        out = {
+            "mode": mode,
+            "domain_bits": dbits,
+            "queries_log2": round(q_log2, 4),
+            "birthday_threshold_log2": threshold,
+            "collision_bound_log2": bound_log2,
+        }
+        if bound_log2 is not None and bound_log2 >= -1.0:
+            issues.append(f"查询量达到或接近生日界（上界 2^({bound_log2})）")
+        if "target_bits" in request:
+            tbits = _pos_float(request["target_bits"], "target_bits")
+            out["target_bits"] = tbits
+            if bound_log2 is not None and bound_log2 > -tbits:
+                issues.append(
+                    f"生日碰撞上界 2^({bound_log2}) 超过目标安全界 2^(-{tbits})"
+                )
+        if "sponge_capacity_bits" in request:
+            cap = request["sponge_capacity_bits"]
+            require(type(cap) is int and 1 <= cap <= 4096, "sponge_capacity_bits 须为 1–4096 的整数")
+            sp_bound = round(min(0.0, 2.0 * q_log2 - 1.0 - cap), 4)
+            out["sponge"] = {
+                "capacity_bits": cap,
+                "generic_security_bits": round(cap / 2.0, 4),
+                "distinguishing_bound_log2": sp_bound,
+            }
+            if "target_bits" in request and sp_bound > -out["target_bits"]:
+                issues.append(
+                    f"海绵结构容量界 2^({sp_bound}) 超过目标安全界 2^(-{out['target_bits']})"
+                )
+        out["ok"] = not issues
+        out["issues"] = issues
+        out["scope"] = "只计算给定查询量下的标准生日碰撞/海绵容量通用上界，不替代具体差分、线性、代数或结构化攻击分析"
+        return out
+
+    if mode == "soundness":
+        fields(request, "mode components", "fiat_shamir_queries target_bits")
+        comps = request["components"]
+        require(isinstance(comps, list) and comps, "components 须为非空数组")
+        total = Fraction(0)
+        details = []
+        for comp in comps:
+            fields(comp, "name", "probability degree field_size repetitions multiplier")
+            cname = string(comp["name"], "name")
+            has_prob = "probability" in comp
+            has_sz = "degree" in comp or "field_size" in comp
+            require(has_prob != has_sz, f"{cname} 须在 probability 与 (degree, field_size) 中二选一")
+            if has_prob:
+                base = _parse_prob(comp["probability"], f"{cname}.probability")
+            else:
+                require("degree" in comp and "field_size" in comp, f"{cname} 须同时提供 degree 与 field_size")
+                deg = comp["degree"]
+                require(type(deg) is int and deg >= 0, f"{cname}.degree 须为非负整数")
+                fsize = _pos_int_expr(comp["field_size"], f"{cname}.field_size", minimum=2)
+                base = min(Fraction(1), Fraction(deg, fsize))
+            reps = comp.get("repetitions", 1)
+            require(type(reps) is int and 1 <= reps <= 1024, f"{cname}.repetitions 须为 1–1024 的整数")
+            mult = _pos_int_expr(comp.get("multiplier", 1), f"{cname}.multiplier", minimum=1)
+            err = min(Fraction(1), (base**reps) * mult)
+            total += err
+            details.append({"name": cname, "error": _format_prob(err)})
+        interactive = min(Fraction(1), total)
+        out = {
+            "mode": mode,
+            "components": details,
+            "interactive_soundness": _format_prob(interactive),
+        }
+        effective = interactive
+        if "fiat_shamir_queries" in request:
+            q_fs = _pos_int_expr(request["fiat_shamir_queries"], "fiat_shamir_queries", minimum=1)
+            fs_err = min(Fraction(1), interactive * q_fs)
+            out["fiat_shamir_queries_log2"] = round(math.log2(q_fs), 4)
+            out["fiat_shamir_soundness"] = _format_prob(fs_err)
+            effective = fs_err
+        issues = []
+        if "target_bits" in request:
+            tbits = _pos_float(request["target_bits"], "target_bits")
+            out["target_bits"] = tbits
+            eff_log2 = _log2_ratio(effective.numerator, effective.denominator)
+            if eff_log2 is not None and eff_log2 > -tbits:
+                issues.append(
+                    f"可靠性误差上界 2^({eff_log2}) 超过目标安全界 2^(-{tbits})"
+                )
+        out["ok"] = not issues
+        out["issues"] = issues
+        out["scope"] = "只合成给定误差项的精确有理数与对数上界（Schwartz-Zippel、并行重复与单轮 Fiat-Shamir 乘子），多轮 Fiat-Shamir 状态恢复与知识提取仍需另证"
+        return out
+
+    raise ValueError(f"未知 crypto 模式 {mode}，可选 field_group、birthday、soundness")
 
 
 def _strip_tex_comments(text):

@@ -2,7 +2,7 @@
 
 ## 两次定位
 
-选题时找暂定读者和相近论文。主贡献稳定后，在正式起草前选定一个具体届次或期刊栏目。候选池可包括 CRYPTO、EUROCRYPT、ASIACRYPT、TCC、PKC、CHES/TCHES、CANS、ACNS、CT-RSA、Journal of Cryptology 和 Designs, Codes and Cryptography。依当期实际投稿机制判断，名单不表示当前开放或符合政策。
+选题时结合当前方向与[领域画像手册](domain-profiles.md)找暂定读者和相近论文。主贡献稳定后，在正式起草前选定一个具体届次或期刊栏目。候选池按方向涵盖综合与理论（CRYPTO、EUROCRYPT、ASIACRYPT、TCC、FOCS、STOC、ITCS、Journal of Cryptology、Designs, Codes and Cryptography）、公钥与后量子（PKC、PQCrypto、CT-RSA、SCN、ACNS、CANS、SAC、AFRICACRYPT、INDOCRYPT、LATINCRYPT、ProvSec）、对称密码（FSE/ToSC）、协议与应用安全（CCS、IEEE S&P、USENIX Security、NDSS、PoPETs）以及实现与形式化安全（CHES/TCHES、CSF、EuroS&P、HOST、COSADE）。依当期实际投稿机制判断，名单不表示当前开放或符合政策。
 
 1. 从主办方、出版商、学会和实际投稿页核实身份、同行评审、主题和通道，排除无法核实的场所。看近期相近论文的贡献类型、验证强度及读者。不设硬性排名。
 2. 用[投稿表](../templates/venue-report.md)按当届来源核对摘要注册和全文截止、时区与转换后的本地时间、模板、正文与附录页数、匿名、补充材料、预印本、双投、AI 使用与披露、费用。区分强制出版费、可选开放获取、注册与差旅。未知不能填零。

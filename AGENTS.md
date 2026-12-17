@@ -7,6 +7,7 @@
 | 要改的行为 | 首先检查 | 同步核对 |
 |---|---|---|
 | 桌面端入口与角色职责 | [.agents/skills/](.agents/skills/)、[协调器](prompts/orchestrator.md) | [桌面端指南](docs/desktop-setup.md)、[角色协议](docs/research-rounds.md) |
+| 研究方向与领域验证 | [领域画像](docs/domain-profiles.md)、[通用验证](docs/cryptography-verification.md)、[格密码专项](docs/lattice-cryptography.md) | [workflow.py](tools/workflow.py)、[checks.py](tools/checks.py)、[状态测试](tests/test_harness.py) |
 | 选题与覆盖判定 | [选题规范](docs/topic-selection.md)、[查新规范](docs/novelty-review.md)、[checks.py](tools/checks.py) | `prompts/discovery/`、[覆盖矩阵](templates/novelty-matrix.md)、评分和边界测试 |
 | 命令、日志与恢复 | [harness.py](tools/harness.py)、[workflow.py](tools/workflow.py) | [状态契约](docs/project-state.md)、[命令示例](docs/state-tools.md)、[状态测试](tests/test_harness.py) |
 | 投稿与最终审计 | [投稿规范](docs/publication.md)、[checks.py](tools/checks.py)、`prompts/writing/`、`prompts/review/` | [审计表](templates/manuscript-audit.md)、稿件版本和撤回测试 |
