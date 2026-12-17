@@ -1,4 +1,4 @@
-"""Local, model-free project journal and evidence checks for both desktop clients."""
+"""Local, model-free project journal and evidence checks for AI agent clients."""
 
 import argparse
 import hashlib
