@@ -90,8 +90,8 @@ JSON
 
 - 选中 `unknown` 课题时在 `select` 中附 `"question":"Q01"` 自动登记，勿再 `issue`。
 - `begin` 的 `routes` 须为 `A..D`（受 `max_routes` 限制）的非空前缀，例如 `{"A":...}`、`{"A":...,"B":...}`、`{"A":...,"B":...,"C":...}` 或 4 条并行路线。可选附带 `briefs` 冻结由独立历史摘要员生成的各路线简报（不同路线不能共用同一简报文件）。
-- 草稿步骤可附 `deps`，填写非空的有效 S/L/X 版本列表。登记 C 时，主张的直接依赖与查新来源合起来须覆盖这份列表。审核包的阅读顺序见[轮次协议](research-rounds.md)。
-- 某条路线在 `draft` 阶段确认走不通时，可附 `"status":"dead_end"` 跳过该路线的 `proof` 与 `adversary` 而不中断兄弟路线；全部路线均为 `dead_end` 时无需 `cross`，可直接 `close`。`cross` 支持按候选路线逐条给出 `"verdicts":{"A":true,"B":false}`（或全部相同时简写 `"pass":true/false`）。
+- 草稿步骤可附 `deps`（非空有效 S/L/X 版本列表）与确定性复算摘要 `precheck`（含 `tool`、`ok` 及可选 `mode`/`vacuous`/`bottleneck_hop`/`issues`）。登记 C 时，主张的直接依赖与查新来源合起来须覆盖 `deps`。审核包的阅读顺序见[轮次协议](research-rounds.md)。
+- 某条路线在 `draft` 阶段确认走不通时，可附 `"status":"dead_end"` 跳过该路线的验证；单稿验证 `*.proof` 发现不可修复致命漏洞时，可附 `"pass":false,"fatal":true` 短路跳过该路线的 `adversary`。若本轮所有路线均未通过 `proof`+`adversary`（零存活），状态机自动跳过 `cross` 直达结算。`cross` 支持按存活候选路线逐条给出 `"verdicts":{"A":true}`（或全部相同时简写 `"pass":true/false`）。
 
 ```jsonl
 {"op":"step","step":"B.draft","file":"rounds/R001/B.md","context":"author-b"}
@@ -102,8 +102,9 @@ JSON
 {"op":"close","file":"rounds/R001/record.md","progress":true,"failure_modes":["adaptive-query"],"prover_directives":["所有归约草稿必须附游戏跳表与 λ=128 具体代入检验"],"verifier_directives":["使用 crypto game_hop 复算并核对具体界是否平凡化"]}
 ```
 
-- `close` 可选附带 `failure_modes`、`prover_directives` 和 `verifier_directives`；也可随时在研究或暂停阶段用独立 `adapt` 事件增补或替换过程级指令：
+- `close` 可选附带 `failure_modes`（自动累计跨轮 `failure_ledger`）、`prover_directives`、`verifier_directives` 和 `replace_directives`（每类指令默认收敛至最多 8 条）；也可随时在研究或暂停阶段用独立 `adapt` 事件增补或替换过程级指令：
   `{"op":"adapt","prover":["..."],"verifier":["..."],"replace":false,"file":"rounds/R001/advisor.md"}`。
+- 登记 `L`/`C` 节点时，可选附一句话 `summary`（供确定性 `ledger_cards` 使用）和结构化 `crypto_contract`（含 `model`、`assumptions`、`security_notion`、`bound_type` 及可选 `target_bits`/`vacuous_checked`），由工具在入账时自动拦截安全模型降级与假设漏报；`S`/`X` 亦可附 `summary`。
 - `subgoal` 用于维护证明子目标 DAG：`status` 限 `open`、`verified`、`blocked`、`superseded`，支持可选 `parent`（自动防循环）、`depends_on`（其他 `G` 编号或已登记节点）与 `note`；仅当提供有效非撤回的 `L`/`C`/`X` 或文献核验 `S` 节点作为 `evidence` 并附 `locator` 时才允许标记 `verified`。若该证据节点后续被 `withdraw`，对应子目标会自动重开为 `open`。
 - 连续两轮无进展时下一次 `begin` 须附 `diagnosis` 与 `test`。达到 `max_rounds` 安全上限后，仅用户明确继续时发 `{"op":"new-batch","user":"实际原话"}`；材料齐备时可直接写作，无需新批次。
 
@@ -180,9 +181,9 @@ python3 -B tools/harness.py bound <<'JSON'
 JSON
 ```
 
-### 2. 跨方向密码学参数、Rényi 散度与游戏跳转审计（`crypto`）
+### 2. 跨方向密码学参数、Rényi 散度、游戏跳转与专项分析（`crypto`）
 
-`crypto` 支持 6 种模式，含 `field_group`、`birthday`、`soundness`、`renyi`、`game_hop` 和 `game_sweep`。
+`crypto` 支持 9 种模式：`field_group`、`birthday`、`soundness`、`renyi`、`game_hop`、`game_sweep`、`folding`、`symmetric_attack` 和 `threshold`。
 
 ```sh
 python3 -B tools/harness.py crypto <<'JSON'
@@ -200,10 +201,20 @@ JSON
 python3 -B tools/harness.py crypto <<'JSON'
 {"mode":"game_hop","games":[{"from":"G0","to":"G1","kind":"identical_until_bad","bad_event":"hash_collision","delta":"q_H^2 / 2^256","cost":{"t":"q_H"}},{"from":"G1","to":"G2","kind":"qrom_o2h","o2h_variant":"semi_classical","queries":"q_H","extract_bound":"eps_ow"},{"from":"G2","to":"G3","kind":"renyi","renyi_order":16,"renyi_log2":0.0001,"samples":"2^10"},{"from":"G3","to":"G4","kind":"computational","assumption":"MLWE","delta":"eps_mlwe"}],"final_advantage":0,"substitutions":{"q_H":"2^40","eps_ow":"2^-260","eps_mlwe":"2^-160"},"target_bits":100,"resources":{"initial":{"t":"t_A"},"budget":{"t":"t_A + q_H"}}}
 JSON
+python3 -B tools/harness.py crypto <<'JSON'
+{"mode":"folding","steps":16,"field_size":"2^128","degree":3,"fiat_shamir_queries":"2^32","target_bits":80}
+JSON
+python3 -B tools/harness.py crypto <<'JSON'
+{"mode":"symmetric_attack","key_bits":128,"block_bits":128,"time_log2":112,"data_log2":64,"memory_log2":60,"attack_kind":"key_recovery"}
+JSON
+python3 -B tools/harness.py crypto <<'JSON'
+{"mode":"threshold","parties":7,"corruption":2,"threshold":4,"network":"sync","adversary":"active","setting":"information_theoretic"}
+JSON
 ```
 
 - `renyi` 用浮点数估算 $P(E) \le (Q(E) \cdot R_\alpha^Q)^{(\alpha-1)/\alpha}$ 的有效安全比特与损耗；给定 `gaussian_shift` 时还会自动给出最优阶 $\alpha^*$ 与最高有效安全比特参考。
-- `game_hop` 校验游戏链连续性（防断裂与循环）、各类型必填依据（`bad_event`、`assumption`、`qrom_o2h` 平方根损失、`renyi` 阶数 $> 1$），自尾向首逆向合成符号与具体优势，**自动检测具体代入是否退化为平凡上界（`vacuous: true` 即优势 $\ge 1$）**，并同步核验资源预算。
+- `game_hop` 校验游戏链连续性（防断裂与循环）、各类型必填依据（`bad_event`、`assumption`、`qrom_o2h`、`renyi`、`forking` 分叉引理重绕损失、`multi_instance` 多实例放大），自尾向首逆向合成符号与具体优势，**自动检测平凡上界（`vacuous: true`）并归因最大瓶颈跳（`bottleneck_hop` 与 `bit_loss_breakdown`）**，同步核验资源预算。
+- `folding` 核验 ZK 折叠步数、Schwartz-Zippel 累积误差、Fiat-Shamir 乘子及未分解范数增长界；`symmetric_attack` 拦截时间/数据/内存劣于穷举或超出码本的“伪攻击”；`threshold` 核验门限隐私/活性（$f < t \le n-f$）及同步/异步 MPC 容错界。
 
 多组参数共用一条链时用 `game_sweep`。共享 `games`、可选的 `resources` 与 `final_advantage`。每组独立给出唯一编号、完整代入和目标位数，最多 256 组。
 
@@ -215,7 +226,9 @@ JSON
 
 任何一组缺代入、超预算、超目标或平凡化，整体退出码为 1，保留各组判断。格式错误退出码为 2。资源预算沿用符号系数比较。结果采用浮点近似，极端指数可能上下溢，临界值须用精确算术独立复核。逐跳明细用单组 `game_hop`。超目标只说明该界不足以支持声明。
 
-### 3. 格密码参数与精确卷积（`lattice`）
+### 3. 格密码参数、精确卷积与安全初筛（`lattice`）
+
+`lattice` 支持 6 种模式：`ring_ntt`、`gaussian`、`convolution`、`smoothing`、`rejection_sampling` 和 `core_svp`。
 
 ```sh
 python3 -B tools/harness.py lattice <<'JSON'
@@ -226,6 +239,15 @@ python3 -B tools/harness.py lattice <<'JSON'
 JSON
 python3 -B tools/harness.py lattice <<'JSON'
 {"mode":"convolution","distribution":{"type":"cbd","eta":2},"copies":4,"threshold":4,"union_count":256}
+JSON
+python3 -B tools/harness.py lattice <<'JSON'
+{"mode":"smoothing","dimension":512,"epsilon":"2^-64","convention":"sigma","value":4.5}
+JSON
+python3 -B tools/harness.py lattice <<'JSON'
+{"mode":"rejection_sampling","shift_norm":100,"sigma":1200,"max_repetitions":4.0}
+JSON
+python3 -B tools/harness.py lattice <<'JSON'
+{"mode":"core_svp","n":768,"q":3329,"sigma":1.0,"target_bits":128}
 JSON
 ```
 
@@ -252,7 +274,7 @@ python3 -B tools/harness.py formal --file path/to/proof.ec --file path/to/protoc
 
 ## 写作前后检查
 
-先按[环境预检](agent-setup.md#环境预检)确认工具可用。`audit-structure` 读取 `--source`，`preflight-manuscript` 另需 `--pdf`、`--log` 和 `--mapping`。只读诊断不会登记预检。协调器提交 `preflight` 时附独立视觉报告、编辑记录，面向外部投稿的稿件另附当日 `policy_check`。工具记录实际检查的输入和诊断。任何修订使用新文件路径，`manuscript` 必须匹配预检稿及其 `supplementary_evidence`。
+先按[环境预检](agent-setup.md#环境预检)确认工具可用。`audit-structure` 读取 `--source`，`preflight-manuscript` 另需 `--pdf`、`--log` 和 `--mapping`。只读诊断不会登记预检。协调器提交 `preflight` 时附独立视觉报告（`contract=5` 下 `editor`/`edits` 可选，`outline` 的 `analysis` 亦可合并进大纲文件），面向外部投稿的稿件另附当日 `policy_check`。工具记录实际检查的输入和诊断。任何修订使用新文件路径，`manuscript` 必须匹配预检稿及其 `supplementary_evidence`；纯文字 `revise` 冻结新稿件时工具自动计算 `revision_diff`，仅当数学、公式、引文与 `claims-map` 零改动时自动写入 `carried_reviews` 继承前版已通过的 `correctness`/`novelty` 审稿。
 
 ## 终审导出与独立验包
 

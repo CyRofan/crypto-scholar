@@ -12,14 +12,16 @@
 - 对每一批并行任务保留派发清单。刷新计划时排除仍在运行和已返回待登记的相同任务。结算时先汇齐账本、查新及计划要求的顾问结果。对已完成且无依赖冲突的事件使用数组按序提交，先 `close` 再登记带 `from_round` 的引理和依赖它的主张。跨会话先复核冻结文件和待办，不能从文件名推断审查通过。
 - 用草稿 `step.deps` 声明必要的 S/L/X 版本。单稿、反例与横审包只展开已声明的依赖闭包，未声明时不会自动附上全部来源。必要依赖失效或与禁用材料冲突时，协调器先修复依赖并重新生成任务包。登记 C 时，直接依赖和查新来源须覆盖草稿声明。
 
-## 一个完整轮次（Cogentic §2.1–§2.4）
+## 一个完整轮次（Cogentic §2.1–§2.4 + 密码学增强）
 
-1. **子目标拆解与独立简报（§2.1）。** 复杂命题先通过 `subgoal` 拆成 `G01`, `G02`, ... 依赖树。每轮规划 1–4 条有实质差异的路线（全自动模式默认 `max_routes=4`，分批模式默认 `2`），仅有一条有价值的路线时不凑数。`plan_next_round.suggested_routes` 从一条开始，多个开放子目标加一条，每连续停滞一轮再加一条，受上限约束。先核查依赖和区分检验。遇到相互竞争的假设、模型分歧或不同证明策略可立即扩展，重复路线则合并。计划中的 A 是命令样例，按实际路线分别替换 `--route`，连续停滞两轮先等顾问诊断。仅当计划指定协调器直接签发且实际只有 A 时，研究员从任务包直接读取题面和来源，跳过空历史摘要。其他情况为每条路线委派独立的[历史摘要员](../prompts/research/summarizer.md)（`pack --role summarizer`）生成隔离简报 `rounds/R00X/brief-<路线>.md`，随 `begin.briefs` 冻结并占用一个轮次。
-2. **并行探索与计算/形式化验证。** 各路线研究员（`pack --role researcher`）读取本路线简报（如有）、已验证账本、已知失败与 `prover_directives`，提供精确带量词命题、游戏转移表/推导、依赖、具体参数代入检验、最弱环节和可证伪检验。必要时委派[实验员](../prompts/research/experimenter.md)（`pack --role experimenter`）执行小实例穷举、基准测量或 Lean 4/EasyCrypt/CryptoVerif/ProVerif/Tamarin 形式化检验（需通过 `formal` 零占位扫描）。草稿阶段确认行不通的路线可标为 `dead_end`，跳过该路线的单稿与反例步骤而不影响兄弟路线。
-3. **对抗式单稿复核与反例审查（§2.2）。** 每条候选路线并行交给两个独立上下文：单稿验证者（`pack --role proof`）采取“有罪推定”重建论证并用 `bound`/`crypto`/`lattice`/`formal` 复算（重点检查游戏链连续性、QROM O2H 平方根项、Rényi 转换与具体参数是否平凡化 `vacuous`）；反例审查者（`pack --role adversary`）专门构造满足前提但违反结论的最小失败实例。两者均自动接收 `verifier_directives`。未解决的技术问题不能以投票覆盖。
-4. **横向复核（§2.2）。** 全新独立上下文（`pack --role cross`）并排阅读全部候选草稿，先独立判断共同依赖与隐藏盲点，再对照单稿/反例分歧，按路线分别给出 `verdicts`。即使只有一条候选路线也必须做第二次独立重建。
-5. **账本抢救、再查新与过程适配（§2.3–§2.4）。** [账本审计员](../prompts/verification/ledger-auditor.md)（`pack --role ledger`）从失败和成功草稿中提取自包含引理，通过 `pack --role lemma` 交给未撰写该引理的干净上下文复验后登记 `L` 节点并闭合对应 `subgoal`；失败路线按 `D` 节点登记。通过技术审查的路线由独立上下文重做五层查新（`pack --role novelty`）。有路线未通过、死胡同、前轮停滞或未决疑点时，计划自动加入顾问。新增分歧、查新冲突或过程调整需求也应追加诊断。顺利轮沿用现行指令。[研究顾问](../prompts/research/advisor.md)（`pack --role advisor`）分析跨轮失败模式与验证盲点，输出新的 `prover_directives` 与 `verifier_directives`（通过 `close` 或 `adapt` 持久化），自动注入下一轮全部研究员与审查者。
-6. **检查点与自主调度。** 先保存材料再更新状态。每步使用 `apply <项目名> --at <rev> --plan` 取得同版本计划，独立查询或恢复时用 `plan <项目名>`；全自动模式下按 `autonomous_continue` 继续已授权的工作。缺少脚本授权时先处理独立任务。
+1. **子目标拆解与按需简报（§2.1）。** 复杂命题先通过 `subgoal` 拆成 `G01`, `G02`, ... 依赖树。每轮规划 1–4 条有实质差异的路线（全自动模式默认 `max_routes=4`，分批模式默认 `2`），仅有一条有价值的路线时不凑数。`plan_next_round.suggested_routes` 从一条开始，多个开放子目标加一条，每连续停滞一轮再加一条，受上限约束。历史轻量时（首轮 ≤2 路线，或历史轮次 ≤1 且活跃 `L/X/D` ≤4 且无停滞），调度器跳过独立摘要员，由研究员直接消费任务包内自带的 0-Token 确定性 `ledger_cards`；进入深水区后再为每条路线委派独立的[历史摘要员](../prompts/research/summarizer.md)（`pack --role summarizer`）生成隔离简报 `rounds/R00X/brief-<路线>.md`，随 `begin.briefs` 冻结（此时研究员任务包只读简报与 `ledger_cards`，不再重复倾倒全部历史原文）。
+2. **并行探索与 0-Token 确定性预检。** 各路线研究员（`pack --role researcher`）读取本路线简报（如有）、确定性 `ledger_cards`、内联 `profile_checklist` 与 `prover_directives`，提供精确带量词命题、游戏转移表/推导、依赖、具体参数代入检验与 `precheck` 复算摘要。必要时委派[实验员](../prompts/research/experimenter.md)执行实测或形式化检验。草稿阶段确认行不通的路线可标为 `dead_end`，跳过该路线后续验证。
+3. **Fail-Fast 级联对抗验证（§2.2）。**
+   - 先对全部非 `dead_end` 路线并行委派单稿验证者（`pack --role proof`）以“有罪推定”重建论证并用 `bound`/`crypto`/`lattice`/`formal` 复算（含 `forking`/`multi_instance`/`qrom_o2h`/`renyi` 逐跳瓶颈归因与 `vacuous` 检测）。若发现不可修复的致命漏洞，标记 `"pass": false, "fatal": true`，自动短路跳过该路线的反例审查。
+   - 仅对未致命失败的候选路线并行委派反例审查者（`pack --role adversary`），构造满足前提但违反结论的最小失败实例。
+4. **存活路线横向复核（§2.2）。** 仅当本轮至少有 1 条路线同时通过 `proof` 与 `adversary` 时，才委派独立横向复核者（`pack --role cross`）并排审查存活候选草稿的共同盲点与依赖，按路线给出 `verdicts`。若本轮全部路线均已被 `proof` 或 `adversary` 否决，状态机自动短路跳过 `cross` 直接进入结算，避免无效 Token 消耗。
+5. **账本抢救、契约校验、再查新与指令收敛（§2.3–§2.4）。** [账本审计员](../prompts/verification/ledger-auditor.md)从失败和成功草稿中抢救自包含引理，经 `pack --role lemma` 干净复验后登记 `L` 节点（建议附 `summary` 与 `crypto_contract`，0-Token 自动检测安全模型静默降级与假设漏报）并闭合对应 `subgoal`；失败路线按 `D` 节点登记。通过技术审查的路线由独立上下文重做五层查新（`pack --role novelty`）。有失败、停滞或未决疑点时由[研究顾问](../prompts/research/advisor.md)结合跨轮 `failure_ledger` 输出精炼的 `prover_directives` / `verifier_directives`（每类上限 8 条，超限时自动收敛或用 `replace_directives: true` 合并替换）。
+6. **检查点、模型分层与自主调度。** 先保存材料再更新状态。`plan` 和 `pack` 自动为每个任务标注 `model_tier`（`deep` / `standard` / `fast`）以指导宿主合理分配推理算力。每步使用 `apply <项目名> --at <rev> --plan` 取得同版本计划；全自动模式下按 `autonomous_continue` 继续已授权的工作。
 
 ## 运行模式、限额与停止
 

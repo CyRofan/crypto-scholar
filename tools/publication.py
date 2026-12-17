@@ -268,3 +268,130 @@ def preflight(root, state, item, forbidden=()):
                 issues.append("源码或文献包含私钥或内部路径")
     result["ok"] = not issues
     return result
+
+
+_TECH_ENVS = (
+    "theorem",
+    "lemma",
+    "proposition",
+    "corollary",
+    "claim",
+    "definition",
+    "conjecture",
+    "assumption",
+    "proof",
+    "algorithm",
+    "algorithmic",
+    "equation",
+    "equation*",
+    "align",
+    "align*",
+    "gather",
+    "gather*",
+    "multline",
+    "multline*",
+    "tabular",
+)
+
+
+def _expand_tex(root, path, stack=()):
+    require(path not in stack and len(stack) < 32, "分文件循环或过深")
+    evidence(root, path)
+    text = _strip_tex_comments((root / path).read_text(encoding="utf-8"))
+
+    def repl(match):
+        part = match[1].strip()
+        if not part.endswith(".tex"):
+            part += ".tex"
+        return _expand_tex(root, (Path(path).parent / part).as_posix(), stack + (path,))
+
+    return re.sub(r"\\(?:input|include)\s*\{([^{}]+)\}", repl, text)
+
+
+def _norm_ws(text):
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _technical_signature(text):
+    """Extract conservative fingerprint of all math, technical environments, labels, and citations."""
+    from checks import _extract_braced
+
+    envs = []
+    for env in _TECH_ENVS:
+        pat = re.compile(
+            r"\\begin\{" + re.escape(env) + r"\}(.*?)\\end\{" + re.escape(env) + r"\}",
+            re.S,
+        )
+        envs.append((env, [_norm_ws(m) for m in pat.findall(text)]))
+    # All display and inline math fragments.
+    display_brackets = [_norm_ws(m) for m in re.findall(r"\\\[(.*?)\\\]", text, re.S)]
+    display_dollars = [_norm_ws(m) for m in re.findall(r"\$\$(.*?)\$\$", text, re.S)]
+    stripped_display = re.sub(r"\$\$.*?\$\$", " ", text, flags=re.S)
+    inline_dollars = [_norm_ws(m) for m in re.findall(r"(?<!\\)\$([^$\n]+?)(?<!\\)\$", stripped_display)]
+    inline_parens = [_norm_ws(m) for m in re.findall(r"\\\((.*?)\\\)", text, re.S)]
+    cites = []
+    for cmd in ("cite", "citet", "citep", "autocite", "parencite", "textcite", "nocite"):
+        cites.extend(_norm_ws(x) for x in _extract_braced(text, cmd))
+    labels = sorted(_norm_ws(x) for x in _extract_braced(text, "label"))
+    bibs = sorted(
+        _norm_ws(x)
+        for x in _extract_braced(text, "bibliography") + _extract_braced(text, "addbibresource")
+    )
+    return {
+        "envs": envs,
+        "display_brackets": display_brackets,
+        "display_dollars": display_dollars,
+        "inline_dollars": inline_dollars,
+        "inline_parens": inline_parens,
+        "cites": cites,
+        "labels": labels,
+        "bibs": bibs,
+    }
+
+
+def _section_map(text):
+    parts = re.split(r"(\\section\s*(?:\[[^]]*\])?\s*\{[^{}]*\})", text)
+    sections = {}
+    title = "__preamble__"
+    buf = []
+    for chunk in parts:
+        m = re.match(r"\\section\s*(?:\[[^]]*\])?\s*\{([^{}]*)\}", chunk)
+        if m:
+            sections[title] = _norm_ws("".join(buf))
+            title = m.group(1).strip()
+            buf = []
+        else:
+            buf.append(chunk)
+    sections[title] = _norm_ws("".join(buf))
+    return sections
+
+
+def manuscript_diff(root, old_source, new_source, *, old_mapping=None, new_mapping=None):
+    """Deterministic diff between manuscript revisions to safely enable incremental re-review."""
+    root_resolved = Path(root).resolve()
+    old_text = _expand_tex(root_resolved, old_source)
+    new_text = _expand_tex(root_resolved, new_source)
+    old_sig = _technical_signature(old_text)
+    new_sig = _technical_signature(new_text)
+
+    changed_tech_keys = [k for k in old_sig if old_sig[k] != new_sig[k]]
+    if old_mapping and new_mapping:
+        old_map = json.loads((root_resolved / old_mapping).read_text(encoding="utf-8"))
+        new_map = json.loads((root_resolved / new_mapping).read_text(encoding="utf-8"))
+        if old_map != new_map:
+            changed_tech_keys.append("claims_map")
+
+    old_secs = _section_map(old_text)
+    new_secs = _section_map(new_text)
+    all_titles = list(dict.fromkeys([*old_secs, *new_secs]))
+    changed_sections = [t for t in all_titles if old_secs.get(t) != new_secs.get(t)]
+
+    math_or_cite_changed = bool(changed_tech_keys)
+    return {
+        "old_source": old_source,
+        "new_source": new_source,
+        "math_or_cite_changed": math_or_cite_changed,
+        "changed_technical_facets": changed_tech_keys,
+        "changed_sections": changed_sections,
+        "carry_over_eligible": [] if math_or_cite_changed else ["correctness", "novelty"],
+    }

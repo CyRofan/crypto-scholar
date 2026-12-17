@@ -17,7 +17,7 @@
 
 ## 2　逐跳重建证明、归约或攻击
 
-- **可证明安全（游戏跳转 / 混合 / 仿真）**：建立游戏跳转表，每行记录前后游戏、改动类型（`identical`、`identical_until_bad`、`statistical`、`computational`、`hybrid`、`renyi`、`qrom_o2h`）、可见分布、依据、区分项、查询、通信和时间变化。模拟器只能使用实际输入，逐步写明挑战嵌入、失败处理与输出。核对五点：
+- **可证明安全（游戏跳转 / 混合 / 仿真）**：建立游戏跳转表，每行记录前后游戏、改动类型（`identical`、`identical_until_bad`、`statistical`、`computational`、`hybrid`、`renyi`、`qrom_o2h`、`forking`、`multi_instance`）、可见分布、依据、区分项、查询、通信和时间变化。模拟器只能使用实际输入，逐步写明挑战嵌入、失败处理与输出。核对五点：
   1. 分布相同、统计接近、Rényi 散度或计算不可区分分别需要什么论证；每个条件概率的条件事件是否仍以正概率发生。
   2. 自适应查询、重复输入、域分离与哈希重叠、重编程、重绕或多实例共享随机性是否破坏独立性。QROM 须给出适用引理（如标准 O2H 的 $2 q \sqrt{\epsilon}$ 或半经典 O2H 的 $2\sqrt{q\epsilon}$）与查询条件。
   3. 含 Rényi 散度的游戏序列**不可**直接把散度按加法叠加，必须按概率保持不等式 $P(E) \le (Q(E)\cdot R_\alpha^Q)^{(\alpha-1)/\alpha}$ 从最终游戏自尾向首逆向合成，并确认 $\alpha > 1$、所有事件概率与条件分布匹配。
@@ -36,8 +36,9 @@
 对易错不等式、游戏跳转链、Rényi 散度、有限参数边界或形式化证明产物，优先使用确定性工具、穷举小实例或形式化检查器复算：
 
 - 归约优势界、分支 DAG 损失与时间/查询预算：`python3 -B tools/harness.py bound`（适用于所有密码学方向）。
-- 有限域/群阶与 2-adic FFT 阶（`field_group`）、生日与海绵容量界（`birthday`）、可靠性与 Fiat-Shamir 误差合成（`soundness`）、**Rényi 散度与安全比特损耗/高斯偏移最优阶**（`renyi`）、**混合游戏跳转链与具体平凡界检测**（`game_hop`）：`python3 -B tools/harness.py crypto`。
-- 格密码环/NTT 同余、高斯 $\sigma/s$ 口径、Banaszczyk 尾界与离散卷积：`python3 -B tools/harness.py lattice`。
+- 有限域/群阶与 2-adic FFT 阶（`field_group`）、生日与海绵容量界（`birthday`）、可靠性与 Fiat-Shamir 误差合成（`soundness`）、Rényi 散度与高斯偏移最优阶（`renyi`）、混合游戏跳转链（含 `forking`/`multi_instance`/逐跳瓶颈 `bottleneck_hop` 与 `vacuous` 检测，`game_hop` / `game_sweep`）、ZK 折叠误差与范数增长（`folding`）、对称攻击非平凡性（`symmetric_attack`）与 MPC 门限容错（`threshold`）：`python3 -B tools/harness.py crypto`。
+- 格密码环/NTT 同余（`ring_ntt`）、高斯 $\sigma/s$ 口径与 Banaszczyk 尾界（`gaussian`）、离散卷积（`convolution`）、Micciancio-Regev 平滑参数（`smoothing`）、Lyubashevsky 拒绝采样（`rejection_sampling`）与 Core-SVP 初筛（`core_svp`）：`python3 -B tools/harness.py lattice`。
+- 结构化契约防降级：登记 `L`/`C` 时可附 `crypto_contract`（`model`、`assumptions`、`security_notion`、`bound_type`、`vacuous_checked`），由状态工具在入账时 0-Token 自动拦截安全模型静默降级（如 `standard` 依赖理想化模型、`qrom` 盲用经典 `rom` 引理）与假设漏报。
 - 形式化验证（Lean 4、EasyCrypt、CryptoVerif、ProVerif、Tamarin 等）：先运行 `python3 -B tools/harness.py formal [--project 项目名] --file <路径>` 静态扫描未完成占位（`sorry`/`admit`/`unsafe`/`implemented_by`）并提取全部 `axiom`/`restriction` 可信基清单，同时保留真实校验命令、工具版本与输出；含未解决占位不得标为形式化通过。
 
 ## 5　实验、实现与复现

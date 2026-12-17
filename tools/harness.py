@@ -1,25 +1,20 @@
 """Local, model-free project journal and evidence checks for AI agent clients."""
 
 import argparse
-import publication
 import hashlib
-import json
-import os
-import shutil
-import re
 import sys
 import tempfile
-from contextlib import contextmanager
 from copy import deepcopy
-from datetime import datetime
 from pathlib import Path
 
+import library
+import publication
+from archives import build_archives, library_impact, manifests, package, reproduce, run_experiment, verify_bundle
 from checks import (
     audit_formal_files,
     audit_manuscript_files,
     bound,
     crypto,
-    compare_output,
     digest,
     evidence,
     fields,
@@ -28,95 +23,41 @@ from checks import (
     numeric,
     rank,
     rank_venues,
-    screen_routes,
     require,
-    unique,
+    screen_routes,
 )
-from workflow import (
-    PHASE,
+from engine import (
+    CURRENT_CONTRACT,
     ROLE_PROMPTS,
+    _closure_deps,
     apply,
     build_pack,
     build_plan,
+    effective_reviews,
+    repair_scope,
     task_usage,
-    validate_rerun,
     validate_proposal,
-    expected_steps,
-    initial,
-    unresolved,
+    validate_rerun,
 )
-
-JOURNAL = ".harness.json"
-VIEW = "STATE.md"
-FORMAT = 1
-
-
-def parse(text):
-    return json.loads(text, object_pairs_hook=unique)
-
-
-def encode(data):
-    return json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False)
-
-
-def checksum(data):
-    return hashlib.sha256(encode(data).encode()).hexdigest()
-
-
-def stamp():
-    return datetime.now().astimezone().isoformat(timespec="seconds")
-
-
-def atomic(path, text):
-    require(not path.is_symlink(), f"拒绝写入链接 {path.name}")
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as f:
-        temp = Path(f.name)
-        try:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        except BaseException:
-            f.close()
-            temp.unlink(missing_ok=True)
-            raise
-    try:
-        os.replace(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
-
-
-@contextmanager
-def locked(root, writing):
-    lock = root / ".lock"
-    require(lock.is_file() and not lock.is_symlink(), "未初始化或锁文件异常")
-    if os.name == "nt":
-        import msvcrt
-
-        # Windows msvcrt only provides exclusive byte-range locks; open r+b and unlock explicitly.
-        with lock.open("r+b") as stream:
-            stream.seek(0)
-            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
-            try:
-                yield
-            finally:
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-
-        with lock.open("r+b" if writing else "rb") as stream:
-            fcntl.flock(stream, fcntl.LOCK_EX if writing else fcntl.LOCK_SH)
-            yield
-
-
-def project(base, name):
-    require(
-        re.fullmatch(r"[\w][\w.-]{0,95}", name) and not name.endswith("."),
-        "项目名用中文、字母、数字、下划线、点或连字符，不含目录",
-    )
-    root = base.resolve() / name
-    require(not base.is_symlink() and not root.is_symlink(), "项目路径不能使用符号链接")
-    return root
+from storage import (
+    FORMAT,
+    JOURNAL,
+    VIEW,
+    atomic,
+    checksum,
+    discover_references,
+    encode,
+    inspect,
+    load,
+    load_checked,
+    locked,
+    parse,
+    project,
+    reference_actions,
+    render,
+    stamp,
+    summary,
+)
 
 
 def make(base, name):
@@ -142,320 +83,46 @@ def make(base, name):
     return execute(base, name, "sync", at=0)
 
 
-def load(root):
-    file = root / JOURNAL
-    require(file.is_file() and not file.is_symlink(), "缺少项目日志，拒绝覆盖旧项目")
-    journal = parse(file.read_text(encoding="utf-8"))
-    fields(journal, "header events tip")
-    head = journal["header"]
-    fields(head, "format name created")
-    require(head["format"] == FORMAT and head["name"] == root.name, "日志格式或项目名不符")
-    require(isinstance(journal["events"], list), "事件日志异常")
-    tip = checksum(head)
-    s = initial(root.name)
-    files = {}
-    for index, record in enumerate(journal["events"], 1):
-        fields(record, "rev time action files prev", "contract")
-        version = record.get("contract", 1)
-        require(type(version) is int and version in (1, 2, 3, 4), "无法识别研究日志版本")
-        require(record["rev"] == index and record["prev"] == tip, f"检查点链断裂 #{index}")
-        names = set()
-        apply(
-            s,
-            deepcopy(record["action"]),
-            names.add,
-            now=record["time"],
-            contract=version,
-            replay=version == 1,
-        )
-        require(
-            isinstance(record["files"], dict) and set(record["files"]) == names,
-            f"证据索引不匹配 #{index}",
-        )
-        for name, expected in record["files"].items():
-            require(files.setdefault(name, expected) == expected, f"证据版本冲突 {name}")
-        tip = checksum(record)
-    require(tip == journal["tip"], "检查点校验失败，请从备份恢复日志")
-    return journal, s, files
-
-
-def inspect(root, files):
-    issues = []
-    for name, expected in files.items():
-        try:
-            if evidence(root, name) != expected:
-                issues.append(f"证据内容变化 {name}")
-        except (ValueError, OSError) as exc:
-            issues.append(str(exc))
-    return issues
-
-
-def next_action(s):
-    phase = s["phase"]
-    if phase != "research":
-        return {
-            "discover": "扫描文献，提交候选表",
-            "choose": "等用户选题",
-            "paused": (s["pause"] or {}).get("reason"),
-            "writing": "按已核目标编译并冻结稿件",
-            "review": "补齐审稿、返修或最终审计",
-            "ready": "等待作者审核，不自动投递",
-            "ended": "已终止",
-        }[phase]
-    if s["active"]:
-        r = s["active"]
-        todo = [label for label in expected_steps(r) if label not in r["steps"]]
-        return "续接 " + r["id"] + " " + (", ".join(todo) or "结算")
-    max_rounds = s["config"]["max_rounds"]
-    if s["used"] >= max_rounds:
-        return "可整理已达标成果。如需新研究，等用户明确继续"
-    if s["stalled"] >= 2:
-        return "连续无进展，先诊断并给出可区分的新检验，否则暂停"
-    return "核对成果或签发下一轮"
-
-
-def summary(j, s):
-    events = j["events"]
-    cfg = s["config"]
-    return {
-        "project": s["project"],
-        "rev": len(events),
-        "phase": PHASE[s["phase"]],
-        "mode": cfg["mode"],
-        "last": events[-1]["time"] if events else j["header"]["created"],
-        "scope": s.get("scope"),
-        "topic": (s["selection"] or {}).get("topic"),
-        "batch": s["batch"],
-        "used": s["used"],
-        "max_rounds": cfg["max_rounds"],
-        "max_routes": cfg["max_routes"],
-        "max_revisions": cfg["max_revisions"],
-        "remaining": max(0, cfg["max_rounds"] - s["used"]),
-        "total": s["total"],
-        "stalled": s["stalled"],
-        "open_questions": unresolved(s) if s["selection"] else [],
-        "next": next_action(s),
-        "note": s["note"],
-    }
-
-
-def render(j, s):
-    out = summary(j, s)
-    cfg = s["config"]
-    mode_label = "全自动（选定后自动推进至审稿交付）" if cfg["mode"] == "autonomous" else "分批确认"
-    lines = [
-        f"# {s['project']} · 检查点 {out['rev']}",
-        "",
-        "此文件从项目日志生成。用 note 更新交接，换端后先运行 verify。",
-        "",
-        f"- {out['last']}　阶段 **{out['phase']}** · 模式 **{mode_label}**",
-        f"- 第 {s['batch']} 批，已用 {s['used']}/{cfg['max_rounds']}，余 {out['remaining']}，最多 {cfg['max_routes']} 路线/轮，累计 {s['total']} 轮",
-        f"- 连续无进展 {s['stalled']} 轮，文字修订 {s['revisions']}/{cfg['max_revisions']} 次",
-        f"- 下一步　{out['next']}",
-        f"- 协调器交接　{s['note'] or '无'}",
-        "",
-    ]
-    if s.get("scope"):
-        sc = s["scope"]
-        heading = sc["domain"] + (f" / {sc['focus']}" if sc.get("focus") else "")
-        lines.extend([f"## 研究范围　{heading}", ""])
-        if sc.get("references"):
-            lines.append(f"- 指定参考文献　{', '.join(sc['references'])}")
-        if sc.get("profiles"):
-            lines.append(f"- 领域画像　{', '.join(sc['profiles'])}")
-        if sc.get("constraints"):
-            lines.append(f"- 约束边界　{sc['constraints']}")
-        if sc.get("checklists"):
-            lines.append(f"- 专项必查　{'；'.join(sc['checklists'])}")
-        lines.extend([f"- 用户要求　{sc['user']}", ""])
-    if s["selection"]:
-        t = s["selection"]
-        lines.extend(
-            [
-                f"## {t['topic']}　{t['commitment']}",
-                "",
-                f"- 用户选择　{t['user']}",
-                f"- 初步投稿方向　{t['target']}",
-            ]
-        )
-    for t in s["topics"]:
-        lines.append(
-            f"- {t['id']}　{t['title']} · {t['score']} 分 · {t['excluded'] or '推荐'} · {t['file']}"
-        )
-    if s["questions"]:
-        lines.extend(["", "## 查新疑点", ""])
-        for key, q in s["questions"].items():
-            lines.append(
-                f"- {key} ({q['topic']}) {q['detail']} · {q['round'] or '未用额度'} · "
-                f"{q.get('resolution', '未解除')}"
-            )
-    if s["subgoals"]:
-        lines.extend(["", "## 证明子目标树", ""])
-        for gid in sorted(s["subgoals"]):
-            g = s["subgoals"][gid]
-            parts = [f"{gid} [{g['status']}] {g['title']}"]
-            if g.get("parent"):
-                parts.append(f"父目标 {g['parent']}")
-            if g.get("evidence"):
-                parts.append(f"证据 {g['evidence']}")
-            if g.get("note"):
-                parts.append(g["note"])
-            lines.append("- " + " · ".join(parts))
-    if s["directives"]["prover"] or s["directives"]["verifier"]:
-        lines.extend(["", "## 过程级适配指令（Process Advisor）", ""])
-        for item in s["directives"]["prover"]:
-            lines.append(f"- [prover] {item}")
-        for item in s["directives"]["verifier"]:
-            lines.append(f"- [verifier] {item}")
-    lines.extend(["", "## 活跃工作与证据", ""])
-    for key in ("active", "pause", "writing", "manuscript", "final"):
-        if s[key]:
-            lines.append(f"- {key}　{encode(s[key])}")
-    for key, value in s["nodes"].items():
-        status = "暂停引用 " + encode(value["withdrawn"]) if value.get("withdrawn") else "已登记"
-        lines.append(
-            f"- {key}　{status} · 依赖 {', '.join(value['deps']) or '无'} · "
-            f"{value.get('file') or value.get('pdf')}"
-        )
-        if value.get("reviews"):
-            lines.append("  - 审稿　" + encode(value["reviews"]))
-    lines.extend(["", "## 最近事件", ""])
-    for event in j["events"][-5:]:
-        lines.append(
-            f"- #{event['rev']}　{event['action']['op']}　"
-            f"{event['action'].get('reason', '')}　{', '.join(event['files'])}"
-        )
-    return "\n".join(lines) + "\n"
-
-
-REFERENCE_TYPES = {".pdf", ".md", ".txt", ".tex", ".bib", ".docx", ".html", ".htm", ".epub", ".rtf"}
-
-
-def reference_file(item):
-    return (
-        not item.name.startswith((".", "~$"))
-        and not item.is_symlink()
-        and item.suffix.lower() in REFERENCE_TYPES
-        and item.is_file()
+def _attach_incremental_revision(root, s, action):
+    """Under contract 5, deterministically diff revised manuscript against its predecessor for safe carry-over."""
+    if not s.get("revisions") or "revision_diff" in action:
+        return action
+    claims = set((s.get("writing") or {}).get("claims") or [])
+    venue_ver = (s.get("writing") or {}).get("venue")
+    prev_id, prev_node = None, None
+    for mid, node in reversed(s["nodes"].items()):
+        if mid.startswith("M") and not node.get("withdrawn"):
+            if (
+                node.get("venue") == venue_ver
+                and {k for k in node["deps"] if k.startswith("C")} == claims
+            ):
+                prev_id, prev_node = mid, node
+            break
+    if not prev_id:
+        return action
+    diff = publication.manuscript_diff(
+        root,
+        prev_node["source"],
+        action["source"],
+        old_mapping=prev_node.get("preflight", {}).get("mapping"),
+        new_mapping=(s.get("preflight") or {}).get("mapping"),
     )
-
-
-def discover_references():
-    """Return coordinator-only candidates. Relevance depends on the user's goal."""
-    folder = Path("references")
-    candidates, skipped, duplicates, seen = [], [], {}, {}
-    result = {"candidates": candidates, "skipped": skipped, "duplicates": duplicates}
-    try:
-        if folder.is_symlink():
-            skipped.append("references/")
-            return result
-        if not folder.exists():
-            return result
-        root = folder.resolve(strict=True)
-        if root != Path.cwd() / folder:
-            skipped.append("references/")
-            return result
-        for item in sorted(root.iterdir()):
-            name = (folder / item.name).as_posix()
-            try:
-                if not reference_file(item):
-                    skipped.append(name)
-                    continue
-                fingerprint = evidence(root, item.name)
-            except (OSError, ValueError, RecursionError):
-                skipped.append(name)
-                continue
-            if fingerprint in seen:
-                duplicates[name] = seen[fingerprint]
-            else:
-                seen[fingerprint] = name
-                candidates.append(name)
-    except OSError:
-        skipped.append("references/")
-    return result
-
-
-def reference_actions(root, state, files, action, paths):
-    """Snapshot explicit inputs, then journal only normal register and scope events."""
-    require(
-        isinstance(action, dict) and action.get("op") == "scope", "--reference 只适用于单个 scope 事件"
-    )
-    require("references" not in action, "请使用 --reference 或已有来源编号，不能同时指定")
-    apply(deepcopy(state), deepcopy(action), lambda _: None)
-    sources = root / "sources"
-    require(sources.is_dir() and sources.resolve() == sources, "来源目录缺失或包含链接")
-    known, withdrawn, used = {}, set(), set()
-    for key, node in state["nodes"].items():
-        if key.startswith("S"):
-            used.add(key.split("@")[0])
-            fingerprint = files[node["file"]]
-            if node.get("withdrawn"):
-                withdrawn.add(fingerprint)
-            else:
-                known[fingerprint] = key
-    serial = 1
-    refs, events, skipped, copies = [], [], [], []
-    for raw in paths:
-        path = Path(raw)
-        require(
-            path.parts
-            and not path.is_absolute()
-            and all(not part.startswith(".") for part in path.parts),
-            "请指定工作区内的文献文件或子目录",
-        )
-        path = Path.cwd() / path
-        require(
-            path.resolve(strict=True) == path and root not in path.parents and path != root,
-            "参考文献不能使用链接或当前研究项目目录",
-        )
-        candidates = sorted(path.iterdir()) if path.is_dir() else [path]
-        found = False
-        for item in candidates:
-            ext = item.suffix.lower()
-            if not reference_file(item):
-                skipped.append(item.name)
-                continue
-            found = True
-            fingerprint = evidence(item.parent, item.name)
-            key = known.get(fingerprint)
-            if not key:
-                require(fingerprint not in withdrawn, f"该文献已撤回，请核查版本 {item.name}")
-                while f"S{serial:02d}" in used:
-                    serial += 1
-                key = f"S{serial:02d}@1"
-                serial += 1
-                known[fingerprint] = key
-                dest = sources / (fingerprint + ext)
-                copies.append((item, dest, fingerprint))
-                events.append(
-                    dict(
-                        op="register",
-                        id=key,
-                        deps=[],
-                        file=dest.relative_to(root).as_posix(),
-                        location="用户提供的参考文献 " + item.name,
-                    )
-                )
-            if key not in refs:
-                refs.append(key)
-        require(found, f"未找到可登记的参考文献 {path.name}")
-    # All inputs are validated before copying. Never replace a frozen file.
-    with tempfile.TemporaryDirectory(dir=sources) as staging:
-        for item, dest, fingerprint in copies:
-            if dest.exists() or dest.is_symlink():
-                require(
-                    not dest.is_symlink() and dest.is_file() and digest(dest) == fingerprint,
-                    f"文献副本与原文不一致 {item.name}",
-                )
-                continue
-            temp = Path(staging) / dest.name
-            require(item.resolve(strict=True) == item, "参考文件路径发生变化")
-            with item.open("rb") as src, temp.open("xb") as dst:
-                shutil.copyfileobj(src, dst)
-            require(digest(temp) == fingerprint, f"导入期间文件发生变化 {item.name}")
-        for temp in Path(staging).iterdir():
-            os.link(temp, sources / temp.name)
-    return events + [dict(action, references=refs)], skipped
+    diff["previous_manuscript"] = prev_id
+    updated = dict(action, revision_diff=diff)
+    if not diff["math_or_cite_changed"] and "carried_reviews" not in action:
+        prev_eff = effective_reviews(prev_node)
+        carried = {}
+        for role in diff["carry_over_eligible"]:
+            if role in prev_eff and prev_eff[role]["cleared"] is True:
+                carried[role] = {
+                    "cleared": True,
+                    "carried_from": prev_id,
+                    "report": prev_eff[role]["report"],
+                    "diff_verified": True,
+                }
+        if carried:
+            updated["carried_reviews"] = carried
+    return updated
 
 
 def execute(base, name, command, at=None, actions=None, *, with_plan=False, references=(), approved=()):
@@ -467,6 +134,7 @@ def execute(base, name, command, at=None, actions=None, *, with_plan=False, refe
         require(not view.is_symlink(), "STATE.md 不可为符号链接")
         issues = inspect(root, files)
         matches = view.is_file() and view.read_text(encoding="utf-8") == render(j, s)
+        skipped = []
         if writing:
             require(at == len(j["events"]), "检查点已变化，先重新读取 status")
             require(not issues, "证据异常，先恢复原文件 " + "、".join(issues))
@@ -493,7 +161,8 @@ def execute(base, name, command, at=None, actions=None, *, with_plan=False, refe
                     names = set()
                     now = stamp()
                     require(isinstance(action, dict), "需要事件对象")
-                    if action.get("op") == "rerun":
+                    op = action.get("op")
+                    if op == "rerun":
                         fields(action, "op id")
                         require(len(actions) == 1, "复跑须单独提交以保存失败版本")
                         key = action["id"]
@@ -502,7 +171,7 @@ def execute(base, name, command, at=None, actions=None, *, with_plan=False, refe
                         require(sha in approved, "请独立授权此脚本摘要")
                         result = run_experiment(root, files, key, exp, sha)
                         action = dict(action, result=result, script_digest=sha)
-                    if action.get("op") == "task":
+                    elif op == "task":
                         previous = s.get("tasks", {}).get(action["task_id"])
                         if previous and previous["status"] == action["status"]:
                             last = next(
@@ -536,53 +205,43 @@ def execute(base, name, command, at=None, actions=None, *, with_plan=False, refe
                                     require(receipt.get(field, value) == value, "回执身份冲突")
                                 for proposed in receipt["proposed_events"]:
                                     validate_proposal(packet, proposed)
-                                    if proposed.get("op") in (
-                                        "review",
-                                        "outline_review",
-                                        "significance",
-                                        "finish",
-                                    ):
+                                    if proposed.get("op") in ("review", "outline_review", "significance", "finish"):
                                         require(
                                             proposed["report"]["context"] == task["context"]
                                             and proposed["report"]["file"] in receipt["evidence_files"],
                                             "提议的复核证据与回执不符",
                                         )
                                 paths = action["receipt"]["evidence_files"]
-                                require(
-                                    not set(paths).intersection(packet["inputs"]), "回执不能复用输入"
-                                )
+                                require(not set(paths).intersection(packet["inputs"]), "回执不能复用输入")
                             require(
                                 packet["input_digest"] == action["input_digest"]
                                 and task["context"] not in packet["excluded_contexts"],
                                 "过期任务或上下文污染",
                             )
-                    if action.get("op") in ("preflight", "manuscript", "finish"):
+                    if op in ("preflight", "manuscript", "finish"):
                         item = (
                             action
-                            if action["op"] == "preflight"
+                            if op == "preflight"
                             else (
                                 s.get("preflight")
-                                if action["op"] == "manuscript"
+                                if op == "manuscript"
                                 else s["nodes"].get(action.get("id"), {}).get("preflight")
                             )
                         )
                         require(item and s.get("venue") and s["writing"], "缺少有效预检输入")
                         result = publication.preflight(root, s, item)
                         require(result["ok"], "、".join(result["issues"]))
-                        if action["op"] == "preflight":
-                            action = dict(
-                                action, checked=result["checked_files"], diagnostics=result["summary"]
-                            )
+                        if op == "preflight":
+                            action = dict(action, checked=result["checked_files"], diagnostics=result["summary"])
                         else:
                             require(result["checked_files"] == item["checked"], "预检依赖变化")
-                    if action["op"] in ("review", "finish"):
+                    if op == "manuscript":
+                        action = _attach_incremental_revision(root, s, action)
+                    if op in ("review", "finish"):
                         report_hash = evidence(root, action["report"]["file"])
-                        if action["op"] == "review":
+                        if op == "review":
                             current = s["nodes"].get(action.get("id"), {}).get("preflight", {})
-                            inputs = current.get("checked", []) + [
-                                current.get("edits"),
-                                current.get("mapping"),
-                            ]
+                            inputs = current.get("checked", []) + [current.get("edits"), current.get("mapping")]
                             require(
                                 report_hash not in {files[p] for p in inputs if p in files},
                                 "审稿报告与预检输入重复",
@@ -592,22 +251,14 @@ def execute(base, name, command, at=None, actions=None, *, with_plan=False, refe
                             for n in s["nodes"].values()
                             for r in n.get("reviews", {}).values()
                         ]
-                        prior.extend(
-                            n["audit"]["report"]["file"] for n in s["nodes"].values() if n.get("audit")
-                        )
+                        prior.extend(n["audit"]["report"]["file"] for n in s["nodes"].values() if n.get("audit"))
                         require(all(report_hash != files[f] for f in prior), "报告内容重复，请独立复核")
-                    if action["op"] == "finish":
+                    if op == "finish":
                         require(
                             action.get("id") == s["manuscript"]
                             and all(
                                 k in action
-                                for k in (
-                                    "summary",
-                                    "disclosure",
-                                    "policy_review",
-                                    "responses",
-                                    "assessment",
-                                )
+                                for k in ("summary", "disclosure", "policy_review", "responses", "assessment")
                             ),
                             "缺少终审材料",
                         )
@@ -626,8 +277,6 @@ def execute(base, name, command, at=None, actions=None, *, with_plan=False, refe
                                 "AI 披露位置不存在",
                             )
                         action = dict(action, packages=manifests(s, action, {**files, **extra}))
-                        from workflow import _closure_deps
-
                         experiments = {
                             k: s["nodes"][k]["experiment"]
                             for k in _closure_deps(s, [action["id"]])
@@ -638,23 +287,19 @@ def execute(base, name, command, at=None, actions=None, *, with_plan=False, refe
                             "终审解压复跑需逐项授权脚本摘要",
                         )
                         candidate = deepcopy(s)
-                        apply(
-                            candidate, deepcopy(action), lambda _: None, now=now, checking_archives=True
-                        )
+                        apply(candidate, deepcopy(action), lambda _: None, now=now, checking_archives=True)
                         with tempfile.TemporaryDirectory() as tmp:
-                            receipt = build_archives(
-                                root, candidate, {**files, **extra}, experiments, Path(tmp)
-                            )
+                            receipt = build_archives(root, candidate, {**files, **extra}, experiments, Path(tmp))
                             require(receipt["ok"], "解压复跑失败，拒绝终审")
                             action = dict(action, archive_check=receipt)
-                    apply(s, deepcopy(action), names.add, now=now)
+                    apply(s, deepcopy(action), names.add, now=now, contract=CURRENT_CONTRACT)
                     sealed = {k: evidence(root, k) for k in sorted(names)}
                     for k, value in sealed.items():
                         require(files.setdefault(k, value) == value, f"已冻结文件变化 {k}")
                     record = {
                         "rev": len(j["events"]) + 1,
                         "time": now,
-                        "contract": 4,
+                        "contract": CURRENT_CONTRACT,
                         "action": action,
                         "files": sealed,
                         "prev": j["tip"],
@@ -663,10 +308,8 @@ def execute(base, name, command, at=None, actions=None, *, with_plan=False, refe
                     j["events"].append(record)
                 require(not inspect(root, files), "写入期间证据发生变化")
                 if with_plan:
-                    # Compute before committing so a planning error cannot invite a duplicate write.
                     dispatch = recovery_plan(root, s, files)
                 atomic(root / JOURNAL, encode(j) + "\n")
-            # A crash between these two writes leaves a recoverable stale projection.
             if command == "sync" and view.exists() and not matches:
                 with tempfile.NamedTemporaryFile(
                     dir=root, prefix="STATE-backup-", suffix=".md", delete=False
@@ -696,9 +339,7 @@ def execute(base, name, command, at=None, actions=None, *, with_plan=False, refe
         legacy.extend(
             k
             for k, node in s["nodes"].items()
-            if k.startswith("C")
-            and not node.get("withdrawn")
-            and not novelty(node["novelty"])["eligible"]
+            if k.startswith("C") and not node.get("withdrawn") and not novelty(node["novelty"])["eligible"]
         )
         if legacy:
             result["legacy_coverage"] = sorted(legacy)
@@ -740,12 +381,7 @@ def recovery_plan(root, state, files):
 def plan(base, name):
     root = project(base, name)
     with locked(root, False):
-        j, s, files = load(root)
-        view = root / VIEW
-        require(not view.is_symlink(), "STATE.md 不可为符号链接")
-        issues = inspect(root, files)
-        if not (view.is_file() and view.read_text(encoding="utf-8") == render(j, s)):
-            issues.append("STATE.md 缺失或与日志不一致，核对日志后使用 sync")
+        j, s, files, issues, _ = load_checked(root)
         if issues:
             return {"ok": False, "project": s["project"], "rev": len(j["events"]), "issues": issues}
         out = recovery_plan(root, s, files)
@@ -767,12 +403,7 @@ def pack(
 ):
     root = project(base, name)
     with locked(root, False):
-        j, s, files = load(root)
-        view = root / VIEW
-        require(not view.is_symlink(), "STATE.md 不可为符号链接")
-        issues = inspect(root, files)
-        if not (view.is_file() and view.read_text(encoding="utf-8") == render(j, s)):
-            issues.append("STATE.md 缺失或与日志不一致，核对日志后使用 sync")
+        j, s, files, issues, _ = load_checked(root)
         if issues:
             return {"ok": False, "project": s["project"], "rev": len(j["events"]), "issues": issues}
         packet = task_packet(
@@ -798,56 +429,46 @@ def pack(
                 with dest.open("xb") as stream:
                     stream.write(data)
                 dest.chmod(0o400)
-            packet["isolation"] = "read-only-copies"
+            packet["output"] = str(output)
         return packet
 
 
 def task_packet(root, s, files, **request):
-    role = request["role"]
     premises = request.pop("premises", ())
+    role = request["role"]
     packet = build_pack(s, **request)
     if premises:
-        from workflow import valid, _closure_deps
+        require(role == "lemma", "--premise 只用于独立引理复验")
+        for key in premises:
+            node = s["nodes"].get(key)
+            require(
+                node
+                and not node.get("withdrawn")
+                and key[0] in "SL"
+                and node.get("kind", "public") == "public",
+                f"禁用或未登记前提 {key}",
+            )
+            if node["file"] not in packet["allowed_files"]:
+                packet["allowed_files"].append(node["file"])
+            if key not in packet["context"]["allowed_deps"]:
+                packet["context"]["allowed_deps"].append(key)
+        packet["context"]["allowed_deps"].sort()
 
-        require(role == "lemma" and request.get("target") not in s["nodes"], "仅散件引理可指定独立前提")
-        valid(s, premises, "SL")
-        deps = _closure_deps(s, premises)
-        valid(s, deps, "SL")
-        packet["context"]["allowed_deps"] = deps
-        packet["allowed_files"].extend(s["nodes"][k]["file"] for k in deps)
-    if role == "lemma":
-        require(request.get("target"), "引理复验须指定目标")
-    if role in ("referee", "auditor") and request.get("target"):
-        require(request["target"] == s["manuscript"], "只可对当前稿件派发评审")
-    hashes = {p: evidence(root, p) for p in packet["allowed_files"]}
-    if role in (
-        "policy",
-        "cross",
-        "lemma",
-        "novelty",
-        "significance",
-        "proof",
-        "adversary",
-        "referee",
-        "outline_review",
-    ):
-        forbidden = {
-            n["file"]
-            for k, n in s["nodes"].items()
-            if k.startswith("S") and n.get("kind", "public") != "public"
-        }
-        forbidden.update(v["report"]["file"] for v in s.get("significance", {}).values())
-        forbidden.update(v["report"]["file"] for v in s.get("venues", {}).values())
+    hashes = {}
+    for path in packet["allowed_files"]:
+        sha = evidence(root, path)
+        if path in files:
+            require(files[path] == sha, f"冻结输入已变化 {path}")
+        hashes[path] = sha
+
+    # Prevent forbidden reviews/notes/sibling drafts from leaking into isolated packets.
+    if role in ("scout", "significance", "proof", "adversary", "cross", "novelty", "referee", "lemma", "outline_review"):
+        forbidden = set()
+        if s.get("venue") and role != "referee":
+            forbidden.add(s["venue"]["report"]["file"])
         if s.get("approval"):
             forbidden.add(s["approval"]["report"]["file"])
-        from workflow import _closure_deps
-
-        for key, node in s["nodes"].items():
-            if key.startswith("S") and any(
-                dep[0] != "S" or s["nodes"][dep].get("kind", "public") != "public"
-                for dep in _closure_deps(s, [key])
-            ):
-                forbidden.add(node["file"])
+        forbidden.update(v["report"]["file"] for v in s.get("significance", {}).values())
         forbidden.update(t["audit"]["file"] for t in s["catalog"].values() if "audit" in t)
         for n in s["nodes"].values():
             if n.get("preflight"):
@@ -864,32 +485,28 @@ def task_packet(root, s, files, **request):
             if role == "lemma" and "source" in n:
                 forbidden.update([n["source"], n["pdf"]])
         for rnd in list(s["rounds"].values()) + [s["active"]]:
-            for label, step in (rnd or {}).get("steps", {}).items():
+            for label, step_item in (rnd or {}).get("steps", {}).items():
                 if role == "lemma" or not label.endswith(".draft"):
-                    forbidden.add(step["file"])
+                    forbidden.add(step_item["file"])
         if role in ("proof", "adversary", "novelty", "significance"):
             needed = packet["context"].get("target")
             permitted = {needed.get("file")} if isinstance(needed, dict) else set()
             if role in ("proof", "adversary"):
-                rnd = (
-                    s["active"]
-                    if not request.get("round_id")
-                    else s["rounds"].get(request["round_id"], s["active"])
-                )
+                rnd = s["active"] if not request.get("round_id") else s["rounds"].get(request["round_id"], s["active"])
                 if rnd:
                     permitted.add(rnd["steps"].get(str(request.get("route")) + ".draft", {}).get("file"))
             if role == "significance" and needed in s["nodes"]:
                 permitted.add(s["nodes"][needed]["file"])
             for rnd in list(s["rounds"].values()) + [s["active"]]:
                 forbidden.update(
-                    step["file"]
-                    for label, step in (rnd or {}).get("steps", {}).items()
-                    if label.endswith(".draft") and step["file"] not in permitted
+                    step_item["file"]
+                    for label, step_item in (rnd or {}).get("steps", {}).items()
+                    if label.endswith(".draft") and step_item["file"] not in permitted
                 )
-        blocked = {files[p] for p in forbidden}
-        blocked.update(digest(root / name) for name in (VIEW, JOURNAL))
+        blocked = {files[p] for p in forbidden if p in files}
+        blocked.update(digest(root / fname) for fname in (VIEW, JOURNAL))
         require(not blocked.intersection(hashes.values()), "必要输入与禁用内容冲突")
-    # Parallel peer reports can add exclusions without changing the evidence read.
+
     repository = Path(__file__).resolve().parents[1]
     packet["guidance"] = {
         path: digest(repository / path) for path in [packet["prompt"], *packet["domain_guides"]]
@@ -929,12 +546,7 @@ def audit_manuscript(
 ):
     root = project(base, name)
     with locked(root, False):
-        j, s, files = load(root)
-        view = root / VIEW
-        require(not view.is_symlink(), "STATE.md 不可为符号链接")
-        issues = inspect(root, files)
-        if not (view.is_file() and view.read_text(encoding="utf-8") == render(j, s)):
-            issues.append("STATE.md 缺失或与日志不一致，核对日志后使用 sync")
+        j, s, _, issues, _ = load_checked(root)
         if issues:
             return {"ok": False, "project": s["project"], "rev": len(j["events"]), "issues": issues}
         mid = manuscript_id or s["manuscript"]
@@ -974,327 +586,21 @@ def audit_manuscript(
         return res
 
 
-def manifests(state, action, files):
-    from workflow import _closure_deps
-
-    node = state["nodes"][action["id"]]
-    pre = node["preflight"]
-    require(
-        Path(node["pdf"]).parent == Path(node["source"]).parent
-        or not state["venue"]["policy"].get("source_bundle"),
-        "提交源码时主文件与 PDF 须同目录",
-    )
-    public = {node["pdf"]}
-    if state["venue"]["policy"].get("source_bundle"):
-        source_dir = Path(node["source"]).parent
-        for path in pre["checked"]:
-            if path != node["pdf"] and path.lower().endswith(
-                (".tex", ".bib", ".png", ".jpg", ".jpeg", ".pdf", ".cls", ".sty", ".bst")
-            ):
-                require(Path(path).name.casefold() != "paper.pdf", "附件与匿名稿同名")
-                require(Path(path).is_relative_to(source_dir), "源码依赖超出稿件目录")
-                public.add(path)
-    names = [archive_name("anonymous", p, node["pdf"]) for p in public]
-    require(len({p.casefold() for p in names}) == len(public), "匿名文件名冲突")
-    internal = set(pre["checked"]) | {pre["mapping"], pre["visual"]["file"]}
-    if pre.get("edits"):
-        internal.add(pre["edits"])
-    if pre.get("policy_check"):
-        internal.add(pre["policy_check"]["file"])
-    if pre.get("title_page"):
-        internal.add(pre["title_page"])
-    internal.update(action[k] for k in ("disclosure", "policy_review", "summary", "responses"))
-    internal.update(r["report"]["file"] for r in node["reviews"].values())
-    internal.update([state["venue"]["report"]["file"], state["approval"]["report"]["file"]])
-    internal.update(state["venue"][k] for k in ("template", "file", "candidates"))
-    for update in state["venue"].get("extensions", []):
-        internal.update([update["source"], update["report"]["file"]])
-    internal.update(state["outline"][k] for k in ("file", "analysis", "notation"))
-    for dep in _closure_deps(state, node["deps"]):
-        item = state["nodes"][dep]
-        internal.add(item["file"])
-        if dep in state.get("significance", {}):
-            internal.add(state["significance"][dep]["report"]["file"])
-        for k in ("verification", "reproduction", "novelty"):
-            if k in item:
-                internal.add(item[k]["file"])
-        if dep.startswith("X"):
-            exp = item.get("experiment")
-            require(exp, f"{dep} 缺少可复跑实验")
-            internal.update(item["raw"])
-            internal.update(exp[k] for k in ("script", "input", "output"))
-    return {
-        kind: {p: files[p] for p in sorted(paths)}
-        for kind, paths in (("anonymous", public), ("internal", internal | public))
-    }
-
-
-def package(base, name, output, approved=()):
-    root = project(base, name)
-    with locked(root, False):
-        journal, state, files = load(root)
-        require(
-            (root / VIEW).is_file()
-            and not (root / VIEW).is_symlink()
-            and (root / VIEW).read_text() == render(journal, state),
-            "检查点视图不一致",
-        )
-        require(
-            not inspect(root, files) and state["phase"] == "ready" and "packages" in state["final"],
-            "尚未通过新版终审",
-        )
-        from workflow import _closure_deps, venue_policy, policy_current
-
-        venue_policy(state["venue"]["policy"], stamp())
-        if state["venue"]["policy"]["kind"] != "internal":
-            require(policy_current(state, stamp()), "交付跨日，须重新复核政策")
-        experiments = {
-            k: state["nodes"][k]["experiment"]
-            for k in _closure_deps(state, [state["manuscript"]])
-            if k.startswith("X")
-        }
-        review = publication.preflight(root, state, state["nodes"][state["manuscript"]]["preflight"])
-        require(
-            review["ok"] and set(review["checked_files"]) <= set(state["final"]["packages"]["internal"]),
-            "归档前发现预检失败或未冻结输入",
-        )
-        require(
-            all(files[e["script"]] in approved for e in experiments.values()),
-            "归档复跑需逐项授权脚本摘要",
-        )
-        require(not output.exists() and not output.is_symlink(), "输出目录已存在")
-        output.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=output.parent) as stage:
-            pending = Path(stage) / "pending"
-            pending.mkdir()
-            result = build_archives(root, state, files, experiments, pending)
-            if result["ok"]:
-                expected = state["final"].get("archive_check", {}).get("sha256")
-                require(not expected or result["sha256"] == expected, "导出内容与终审摘要不符")
-                pending.rename(output)
-                result["output"] = str(output)
-            return result
-
-
-def archive_name(kind, rel, main):
-    if kind == "internal":
-        return rel
-    return "paper.pdf" if rel == main else Path(rel).relative_to(Path(main).parent).as_posix()
-
-
-def build_archives(root, state, files, experiments, output):
-    import zipfile
-
-    reruns = []
-    # Re-export the audited inputs even after a runtime upgrade or a new rerun.
-    snapshot = state["final"].get("archive_check", {}).get("snapshot")
-    if snapshot is None:
-        snapshot = dict(
-            runtime=dict(
-                python=sys.version.split()[0],
-                platform=sys.platform,
-                command="python -I experiment.py SEED < INPUT",
-            ),
-            reruns={k: state["reruns"][k] for k in experiments if k in state.get("reruns", {})},
-        )
-    main = state["nodes"][state["manuscript"]]["pdf"]
-    for kind, manifest in state["final"]["packages"].items():
-        path = output / (kind + ".zip")
-        with zipfile.ZipFile(path, "x") as archive:
-            if kind == "internal":
-                require("delivery.json" not in manifest, "保留归档文件名 delivery.json")
-                archive.writestr(
-                    zipfile.ZipInfo("delivery.json"),
-                    encode(
-                        dict(
-                            files=manifest,
-                            experiments=experiments,
-                            manuscript=state["manuscript"],
-                            venue_version=state["venue"]["version"],
-                            runtime=snapshot["runtime"],
-                            evidence_graph={
-                                k: dict(file=n.get("file"), deps=n["deps"])
-                                for k, n in state["nodes"].items()
-                                if n.get("file") in manifest
-                            },
-                            assertions=[
-                                v
-                                for v in state.get("assertions", {}).values()
-                                if v["claim"] in state["writing"]["claims"]
-                            ],
-                            reruns=snapshot["reruns"],
-                            diagnostics=state["nodes"][state["manuscript"]]["preflight"].get(
-                                "diagnostics"
-                            ),
-                            assessment=state["final"]["assessment"],
-                            ai_record=state["final"].get("ai_record"),
-                            policy=state["venue"]["policy"],
-                            profile=state["venue"].get("profile"),
-                            extensions=state["venue"].get("extensions", []),
-                            changes=state.get("policy_changes", {}).get(state["venue"]["version"]),
-                            outline=state["outline"],
-                            claims=state["writing"]["claims"],
-                            eligibility=state["final"]["eligibility"],
-                            human_review="pending",
-                        )
-                    ),
-                )
-            for rel, expected in manifest.items():
-                data = (root / rel).read_bytes()
-                require(hashlib.sha256(data).hexdigest() == expected, "文件已改变")
-                require(
-                    not re.search(rb"-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----", data),
-                    "归档检测到私钥，拒绝交付",
-                )
-                archive.writestr(zipfile.ZipInfo(archive_name(kind, rel, main)), data)
-        with zipfile.ZipFile(path) as archive, tempfile.TemporaryDirectory() as folder:
-            archive.extractall(folder)
-            for rel, expected in manifest.items():
-                p = archive_name(kind, rel, main)
-                require(digest(Path(folder) / p) == expected, "解压摘要错误")
-            if kind == "internal":
-                for key, exp in experiments.items():
-                    reruns.append(run_experiment(Path(folder), files, key, exp, files[exp["script"]]))
-    return dict(
-        ok=all(r["ok"] for r in reruns),
-        reruns=reruns,
-        eligibility=state["final"]["eligibility"],
-        snapshot=snapshot,
-        sha256={kind: digest(output / (kind + ".zip")) for kind in ("internal", "anonymous")},
-    )
-
-
-def verify_bundle(folder, expected, approved=()):
-    """Validate two exported ZIPs against an independent receipt, without the project."""
-    import zipfile
-
-    fields(expected, "anonymous internal")
-    reruns = []
-    for kind in ("anonymous", "internal"):
-        path = folder / (kind + ".zip")
-        require(
-            path.is_file() and not path.is_symlink() and digest(path) == expected[kind],
-            f"{kind} 与独立终审摘要不符",
-        )
-        with zipfile.ZipFile(path) as archive, tempfile.TemporaryDirectory() as tmp:
-            names = archive.namelist()
-            require(
-                len(names) == len(set(names))
-                and all(
-                    Path(n).as_posix() == n
-                    and not Path(n).is_absolute()
-                    and all(not part.startswith(".") for part in Path(n).parts)
-                    and "\\" not in n
-                    for n in names
-                ),
-                "非法或重复归档路径",
-            )
-            require(archive.testzip() is None, "归档损坏")
-            root = Path(tmp).resolve()
-            archive.extractall(root)
-            if kind == "anonymous":
-                require("paper.pdf" in names and "delivery.json" not in names, "匿名包结构错误")
-                evidence(root, "paper.pdf")
-                continue
-            delivery = parse((root / "delivery.json").read_text())
-            files = delivery["files"]
-            require(set(names) == set(files) | {"delivery.json"}, "内部包文件缺失或多余")
-            for name, sha in files.items():
-                require(evidence(root, name) == sha, "归档证据不符")
-            for cid in delivery["claims"]:
-                require(cid in delivery["evidence_graph"], "缺主张证据")
-            for key, exp in delivery["experiments"].items():
-                require(all(exp[k] in files for k in ("script", "input", "output")), "缺实验输入")
-                sha = files[exp["script"]]
-                require(sha in approved, "复跑须独立授权脚本摘要")
-                reruns.append(run_experiment(root, files, key, exp, sha))
-    return dict(ok=all(r["ok"] for r in reruns), reruns=reruns, sha256=expected)
-
-
-def reproduce(base, name, key, approved, restricted=False):
-    root = project(base, name)
-    with locked(root, False):
-        _, state, files = load(root)
-        node = state["nodes"][key]
-        require(
-            key.startswith("X") and not node.get("withdrawn") and not inspect(root, files),
-            "实验或证据失效",
-        )
-        return run_experiment(root, files, key, node["experiment"], approved, restricted)
-
-
-def run_experiment(root, files, key, exp, approved, restricted=False):
-    import subprocess
-
-    with tempfile.TemporaryDirectory() as folder:
-        script = Path(folder) / "experiment.py"
-        shutil.copyfile(root / exp["script"], script)
-        require(digest(script) == approved == files[exp["script"]], "未授权此脚本摘要")
-        data = (root / exp["input"]).read_bytes()
-        require(hashlib.sha256(data).hexdigest() == files[exp["input"]], "实验输入变化")
-        from isolation import restricted_python
-
-        command = restricted_python(script, root) if restricted else [sys.executable, "-I", str(script)]
-        try:
-            result = subprocess.run(
-                command + [exp["seed"]], input=data, cwd=folder, env={}, capture_output=True, timeout=30
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise ValueError("复跑超时") from exc
-        actual = hashlib.sha256(result.stdout).hexdigest()
-        expected = files[exp["output"]]
-        comparison = compare_output(result.stdout, (root / exp["output"]).read_bytes(), exp["tolerance"])
-        return dict(
-            ok=result.returncode == 0 and comparison["match"],
-            comparison=comparison,
-            exit_code=result.returncode,
-            actual=actual,
-            expected=expected,
-            id=key,
-        )
-
-
-def library_impact(base, name, entry, version):
-    from workflow import repair_scope
-
-    root = project(base, name)
-    target = next((v for v in entry["versions"] if v["version"] == version), None)
-    require(target, "未登记新版")
-    old = {v["sha256"] for v in entry["versions"]} - {target["sha256"]}
-    with locked(root, False):
-        _, state, files = load(root)
-        require(not inspect(root, files), "证据异常")
-        sources = sorted(
-            k
-            for k, n in state["nodes"].items()
-            if k.startswith("S") and not n.get("withdrawn") and files[n["file"]] in old
-        )
-        return dict(
-            version=version,
-            missing=not target["available"],
-            sources=sources,
-            **{key: value for key, value in repair_scope(state, sources).items() if key != "retained"},
-        )
-
-
-def main():
+def _build_parser(validators):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path("runs"), help="研究项目父目录")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    import library
-
-    validators = {
-        "library": lambda data: library.index(Path("library"), data),
-        "rank-venues": lambda data: rank_venues(data, stamp()),
-        "rank": lambda data: {"topics": rank(data)},
-        "novelty": novelty,
-        "numeric": numeric,
-        "bound": bound,
-        "lattice": lattice,
-        "crypto": crypto,
-        "screen": screen_routes,
+    no_name_cmds = {
+        "list",
+        "formal",
+        "references",
+        "doctor",
+        "library-show",
+        "library-cache",
+        "verify-bundle",
+        *validators,
     }
-    for cmd in (
+    all_cmds = (
         "verify-bundle",
         "metrics",
         "library-show",
@@ -1318,25 +624,14 @@ def main():
         "sync",
         "list",
         *validators,
-    ):
+    )
+    for cmd in all_cmds:
         p = sub.add_parser(cmd)
-        if (
-            cmd
-            not in (
-                "list",
-                "formal",
-                "references",
-                "doctor",
-                "library-show",
-                "library-cache",
-                "verify-bundle",
-            )
-            and cmd not in validators
-        ):
+        if cmd not in no_name_cmds:
             p.add_argument("name")
         if cmd == "repair-scope":
             p.add_argument("--id", action="append", required=True)
-        if cmd == "library-impact":
+        elif cmd == "library-impact":
             p.add_argument("--also", action="append", default=[])
         if cmd in ("library-show", "library-cache", "library-impact"):
             p.add_argument("--alias", required=True)
@@ -1345,45 +640,31 @@ def main():
             if cmd == "library-cache":
                 p.add_argument("--source", type=Path, required=True)
                 p.add_argument("--licensed", action="store_true")
-        if cmd == "verify-bundle":
+        elif cmd == "verify-bundle":
             p.add_argument("--folder", type=Path, required=True)
             p.add_argument("--internal", required=True)
             p.add_argument("--anonymous", required=True)
             p.add_argument("--approve-sha256", action="append", default=[])
-        if cmd == "doctor":
-            p.add_argument(
-                "--formal", action="append", choices=["lean", "easycrypt", "tamarin-prover"], default=[]
-            )
+        elif cmd == "doctor":
+            p.add_argument("--formal", action="append", choices=["lean", "easycrypt", "tamarin-prover"], default=[])
             p.add_argument("--cache", type=Path)
             p.add_argument("--require-references", action="store_true")
-        if cmd == "package":
+        elif cmd == "package":
             p.add_argument("--output", type=Path, required=True)
             p.add_argument("--approve-sha256", action="append", default=[])
-        if cmd in ("audit-structure", "preflight-manuscript"):
+        elif cmd in ("audit-structure", "preflight-manuscript"):
             p.add_argument("--source", required=True)
             if cmd == "preflight-manuscript":
                 for option in ("pdf", "log", "mapping"):
                     p.add_argument("--" + option, required=True)
                 p.add_argument("--forbidden-term", action="append", default=[])
-        if cmd == "reproduce":
+        elif cmd == "reproduce":
             p.add_argument("--restrict-project", action="store_true")
             p.add_argument("--id", required=True)
             p.add_argument("--approve-sha256", required=True)
-        if cmd == "init":
-            p.add_argument(
-                "--no-default-references", action="store_true", help="不检查当前目录下的 references/"
-            )
-        if cmd in ("apply", "sync"):
-            p.add_argument("--at", type=int, required=True, help="预期检查点编号")
-        if cmd == "apply" or cmd in validators:
-            p.add_argument("--input", type=Path, help="默认由标准输入接收 JSON")
-        if cmd == "apply":
-            p.add_argument("--approve-sha256", action="append", default=[])
-            p.add_argument(
-                "--reference", action="append", default=[], help="scope 指定参考文件或目录，可重复"
-            )
-            p.add_argument("--plan", action="store_true", help="成功后只返回同一版本的调度计划和证据数")
-        if cmd == "pack":
+        elif cmd == "init":
+            p.add_argument("--no-default-references", action="store_true", help="不检查当前目录下的 references/")
+        elif cmd == "pack":
             p.add_argument("--premise", action="append", default=[])
             p.add_argument("--output", type=Path)
             p.add_argument("--role", required=True, choices=sorted(ROLE_PROMPTS))
@@ -1391,16 +672,39 @@ def main():
             p.add_argument("--route")
             p.add_argument("--target")
             p.add_argument("--referee-role")
-        if cmd == "formal":
+        elif cmd == "formal":
             p.add_argument("--project", dest="project_name")
             p.add_argument("--file", dest="files", action="append", required=True)
-        if cmd == "audit-manuscript":
+        elif cmd == "audit-manuscript":
             p.add_argument("--id", dest="manuscript_id")
             p.add_argument("--bib", action="append", default=[])
             p.add_argument("--log", dest="log_path")
             p.add_argument("--claims-map", dest="claims_map_path")
             p.add_argument("--forbidden-term", action="append", default=[])
-    args = parser.parse_args()
+        if cmd in ("apply", "sync"):
+            p.add_argument("--at", type=int, required=True, help="预期检查点编号")
+        if cmd == "apply" or cmd in validators:
+            p.add_argument("--input", type=Path, help="默认由标准输入接收 JSON")
+        if cmd == "apply":
+            p.add_argument("--approve-sha256", action="append", default=[])
+            p.add_argument("--reference", action="append", default=[], help="scope 指定参考文件或目录，可重复")
+            p.add_argument("--plan", action="store_true", help="成功后只返回同一版本的调度计划和证据数")
+    return parser
+
+
+def main():
+    validators = {
+        "library": lambda data: library.index(Path("library"), data),
+        "rank-venues": lambda data: rank_venues(data, stamp()),
+        "rank": lambda data: {"topics": rank(data)},
+        "novelty": novelty,
+        "numeric": numeric,
+        "bound": bound,
+        "lattice": lattice,
+        "crypto": crypto,
+        "screen": screen_routes,
+    }
+    args = _build_parser(validators).parse_args()
     cmd, base = args.cmd, args.root
     if cmd == "apply" or cmd in validators:
         data = parse(args.input.read_text(encoding="utf-8") if args.input else sys.stdin.read())
@@ -1430,21 +734,19 @@ def main():
         reports = [node for key, node in state["nodes"].items() if key.startswith("M")]
         ledger = state.get("assertions", {})
         usage = task_usage(state)
+        cur_node = state["nodes"].get(state["manuscript"], {})
         return dict(
             ok=True,
             rev=status["rev"],
             reported_usage=usage or None,
+            failure_ledger=state.get("failure_ledger") or None,
             quality=dict(
                 manuscripts=len(reports),
                 withdrawn=sum("withdrawn" in m for m in reports),
                 reviews=sum(len(m["reviews"]) for m in reports),
+                carried_reviews=sum(len(m.get("carried_reviews") or {}) for m in reports),
                 unresolved_current=[
-                    role
-                    for role, rev in state["nodes"]
-                    .get(state["manuscript"], {})
-                    .get("reviews", {})
-                    .items()
-                    if not rev["cleared"]
+                    role for role, rev in effective_reviews(cur_node).items() if not rev["cleared"]
                 ],
                 assertions={
                     v: sum(a["result"]["verdict"] == v for a in ledger.values())
@@ -1459,8 +761,6 @@ def main():
     if cmd == "library-cache":
         return library.cache(Path("library"), args.alias, args.version, args.source, args.licensed)
     if cmd == "repair-scope":
-        from workflow import repair_scope
-
         status = execute(base, args.name, "status")
         require(status["ok"], "检查点不一致")
         return repair_scope(status["state"], args.id)
@@ -1484,9 +784,7 @@ def main():
         require(status["ok"] and status["state"].get("venue"), "检查点异常或尚未锁定目标")
         state = status["state"]
         if cmd == "audit-structure":
-            return publication.structure(
-                root, args.source, state["venue"]["policy"], outline=state.get("outline")
-            )
+            return publication.structure(root, args.source, state["venue"]["policy"], outline=state.get("outline"))
         return publication.preflight(root, state, vars(args), args.forbidden_term)
     if cmd == "reproduce":
         return reproduce(base, args.name, args.id, args.approve_sha256, args.restrict_project)
@@ -1494,9 +792,7 @@ def main():
         require(not base.is_symlink(), "不可使用链接目录")
         return {
             "projects": sorted(
-                p.name
-                for p in base.glob("*")
-                if p.is_dir() and not p.is_symlink() and (p / JOURNAL).is_file()
+                p.name for p in base.glob("*") if p.is_dir() and not p.is_symlink() and (p / JOURNAL).is_file()
             )
         }
     if cmd == "references":

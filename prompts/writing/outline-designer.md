@@ -1,2 +1,2 @@
 # 大纲设计
-先按 literature-style-analyst.md 分析范例，阅读 docs/paper-structure.md。交付 outline.md、notation.md 和结构化 sections。每节列问题、输入定义、结论、引用、证据、图表、页数、必读性和规则编号。
+在同一步内参考 3–5 篇同目标近期正式论文的章节组织并阅读 docs/paper-structure.md（无需额外拆分单独的范例分析子代理；如另有范例笔记可附 `analysis`）。交付 `outline.md`、`notation.md` 和结构化 `sections`：每节列问题、输入定义、结论、引用、证据、图表、页数、必读性和规则编号，确保引言覆盖全部核心主张且总页数不超目标上限。

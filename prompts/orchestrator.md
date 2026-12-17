@@ -34,31 +34,32 @@
 - 达到安全轮次上限（默认 12 轮）或连续无进展经顾问诊断已无区分检验（汇报全部已验证引理、失败模式与死胡同，由用户决定是否 `new-batch`、`reselect` 或 `end`）；
 - 运行环境确实缺少隔离子代理、外部文献访问或本地编译权限且无法绕过。
 
-#### 2A　自动多轮研究、证明与独立复核（Cogentic §2.1–§2.4）
+#### 2A　自动多轮研究、证明与独立复核（Cogentic §2.1–§2.4 + 密码学增强）
 
-执行[轮次协议](../docs/research-rounds.md)、[密码学通用验证规范](../docs/cryptography-verification.md)以及 `scope.profiles` 对应的[领域画像](../docs/domain-profiles.md)与专项细则（含 `scope.checklists`；涉及 `lattice` 时加载[格密码专项规范](../docs/lattice-cryptography.md)）。
+执行[轮次协议](../docs/research-rounds.md)、[密码学通用验证规范](../docs/cryptography-verification.md)以及任务包内联的 `profile_checklist`（涉及 `lattice` 时附[格密码专项规范](../docs/lattice-cryptography.md)）。按任务包与 `plan` 中的 `model_tier`（`deep` / `standard` / `fast`）合理分配推理档位。
 
-1. **子目标拆解与路线简报（§2.1）**：复杂定理先通过 `subgoal` 拆解为子目标树（`G01`, `G02`, ...）。每轮决定 1–4 条有实质差异的路线（例如 A：直接构造/紧致归约；B：替代数学视角，如 Rényi 散度/不同混合序；C：反例/元归约/具体攻击；D：关键子引理或 Lean/EasyCrypt 形式化）。多条提案先按[轮次协议](../docs/research-rounds.md)用 `screen` 合并重复探索，优先处理共同的参数障碍。若计划只要求协调器直接签发且实际仅 A，跳过空历史摘要。其余情况为每条路线在独立上下文调用[历史摘要员](research/summarizer.md)（`pack --role summarizer --route <X>`）生成隔离简报 `rounds/R00X/brief-<X>.md`，在 `begin` 中附带 `briefs` 一并冻结。
-2. **并行探索与验证。** 按路线委派[研究员](research/researcher.md)，草稿声明必要依赖。需要复算、穷举或实测时由[实验员](research/experimenter.md)提交脚本、环境、数据及独立复现记录。数值断言绑定主张版本与前提。使用[确定性工具](../docs/state-tools.md)复算，`formal` 扫描之外还须实际运行证明检查器。未经授权不得运行脚本。
-3. **对抗式单稿复核与横向复核（§2.2）**：对每条非 `dead_end` 路线，并行在独立上下文委派[单稿验证者](verification/proof-verifier.md)（`pack --role proof`）和[反例审查者](verification/counterexample-reviewer.md)（`pack --role adversary`），重点检查游戏链连续性、具体参数是否退化为平凡界（`vacuous`）与隐藏常量/截断边界。全部单稿与反例检查完毕后，由另一独立上下文执行[横向复核](verification/cross-reviewer.md)（`pack --role cross`）。重大分歧未消除时禁止以多数票放行。
-4. **账本抢救、隔离复验与再查新（§2.3）**：调用[账本审计员](verification/ledger-auditor.md)（`pack --role ledger`），从**失败和成功草稿**中抢救可独立成立的引理，通过 `pack --role lemma` 交给干净的单稿验证上下文复验后登记 `L` 节点并更新 `subgoal`；将已证伪命题或失败方法登记为 `D` 节点。对通过全部技术审查的路线在独立上下文重做[五层查新](discovery/novelty-reviewer.md)（`pack --role novelty --route <X>`）。
-5. **过程级自适应与轮次结算（§2.4）**：有失败、停滞、疑点、审查分歧或需调整过程时调用[研究顾问](research/advisor.md)（`pack --role advisor`），诊断跨轮失败模式与审查盲点，输出可持久化的 `prover_directives` 和 `verifier_directives`（通过 `close` 或 `adapt` 登记，自动注入下轮全部研究员与审查者，禁止顾问注入数学解答）。结算 `close` 后，对通过技术复核与查新的路线登记 `C` 节点。
-6. **疑点与停滞自治处理**：若结算因未决查新疑点 `Q` 暂停，在全自动模式下立即委派独立[查新审查者](discovery/novelty-reviewer.md)检索补证，确认未覆盖则 `resolve` 后 `resume` 继续，确认覆盖则立即 `withdraw` 对应主张并评估同题收缩或退回 `reselect`。连续两轮无进展时，由顾问给出明确 `diagnosis` 与可区分检验 `test` 后继续；若无有效检验则如实停止并汇报。
+1. **子目标拆解与按需路线简报（§2.1）**：复杂定理先通过 `subgoal` 拆解为子目标树（`G01`, `G02`, ...）。每轮决定 1–4 条有实质差异的路线，多条提案先用 `screen` 去重并共用参数预检。历史轻量时（按 `plan` 判断：首轮 ≤2 路线，或历史轮次 ≤1 且活跃 `L/X/D` ≤4 且无停滞），跳过独立摘要员直接 `begin`，由研究员直接读取任务包内自带的确定性 `ledger_cards`；历史较深时再按路线在独立上下文调用[历史摘要员](research/summarizer.md)生成 `rounds/R00X/brief-<X>.md` 并在 `begin.briefs` 中冻结（有简报时研究员包不再重复塞入全部历史原文）。
+2. **并行探索与 0-Token 确定性预检**：按路线委派[研究员](research/researcher.md)，草稿声明必要 `deps` 并附确定性工具复算 `precheck`（`bound`、`crypto`、`lattice`、`formal`）。确认行不通或具体参数平凡化（`vacuous`）的路线可直接标 `dead_end`。需要实测或形式化校验时委派[实验员](research/experimenter.md)。
+3. **Fail-Fast 级联对抗验证（§2.2）**：
+   - 先对全部非 `dead_end` 路线并行委派[单稿验证者](verification/proof-verifier.md)（`pack --role proof`）。若某路线被证实存在不可修复的致命漏洞，在 `step` 中标记 `"pass":false,"fatal":true`，自动短路跳过该路线的反例审查。
+   - 仅对未致命失败的候选路线并行委派[反例审查者](verification/counterexample-reviewer.md)（`pack --role adversary`）。
+   - 仅当本轮至少有一条路线同时通过 `proof` 与 `adversary` 时，才委派[横向复核者](verification/cross-reviewer.md)（`pack --role cross`，任务包只传入存活路线草稿）；若全部路线均已否决，自动短路跳过 `cross` 直达结算。
+4. **账本抢救、契约校验与再查新（§2.3）**：调用[账本审计员](verification/ledger-auditor.md)（`pack --role ledger`）从失败和成功草稿中抢救自包含引理，经 `pack --role lemma` 干净复验后登记 `L` 节点（建议附一句话 `summary` 与 `crypto_contract`，由工具在 0 Token 层自动校验安全模型防降级与假设传播），并登记 `D` 节点。对通过全部技术审查的路线在独立上下文重做[五层查新](discovery/novelty-reviewer.md)。
+5. **过程级自适应与指令收敛（§2.4）**：有失败、停滞、疑点或需调整过程时调用[研究顾问](research/advisor.md)（`pack --role advisor`），结合跨轮 `failure_ledger` 高频失败模式输出精炼的 `prover_directives` / `verifier_directives`（每类最多保留 8 条，超限时用 `replace_directives: true` 或 `adapt(replace=true)` 合并收敛，禁止注入数学解答）。结算 `close` 后登记 `C` 节点（推荐附 `crypto_contract` 与 `summary`）。
+6. **疑点与停滞自治处理**：若结算因未决查新疑点 `Q` 暂停，在全自动模式下立即委派独立[查新审查者](discovery/novelty-reviewer.md)补证，确认未覆盖则 `resolve` 后 `resume`，确认覆盖则 `withdraw` 并评估同题收缩或 `reselect`。连续两轮无进展时由顾问给出明确 `diagnosis` 与可区分检验 `test` 后继续；无有效检验则停下汇报。
 
-#### 2B　最优结果选择、自动写作、四方盲审与返修闭环（Cogentic §2.5）
+#### 2B　最优结果选择、精简写作、增量盲审与交付闭环（Cogentic §2.5）
 
-1. **核实写作准入。** 按 `plan.research_gate` 检查承诺覆盖和有效证据。需要实验时先对已获授权的 X 单独提交 `rerun` 并核对结果。稳定的主张另做独立 `significance`。有多项结果时由[研究顾问](research/advisor.md)比较证明、假设和成本。
-2. **定位、设计和写作。** 按[投稿规范](../docs/publication.md)执行以下步骤。
-
-   - 委派[投稿分析员](writing/venue-analyst.md)比较可行目标，交[政策复核者](review/policy-reviewer.md)独立核对。用 `venue_lock` 锁定版本，外投须带 `comparison` 与 `profile`。无可核外投目标时说明内部报告定位。
-   - 先由[范例分析员](writing/literature-style-analyst.md)分析结构，再由[大纲设计者](writing/outline-designer.md)提交材料。登记 `outline`，取得[独立大纲审查](review/outline-reviewer.md)批准后才提交 `write`。
-   - [作者](writing/writer.md)编写英文 LaTeX 和主张表，[学术编辑](writing/academic-editor.md)检查全文。全稿编译后提交 `preflight`，附编辑记录、独立视觉检查、补充证据和适用的当日政策复查。只用同一组文件提交 `manuscript`。
-
-3. **四方独立盲审与全自动返修/返工闭环**：并行在四个独立上下文按[审稿提示词](review/referee.md)委派 `correctness`、`novelty`、`fit`、`writing` 四位盲审者（`pack --role referee --referee-role <角色>`）。冻结四份报告后自动分流：
-   - 技术或覆盖缺口退回研究。证据失效时先 `withdraw` 并重读计划，已经回到研究阶段就直接补证。仍处于写作或审稿阶段时可用 `reopen`。重大政策变更用 `retarget`。
-   - 若仅存在表述、符号、排版、匿名或格式问题且未超 `max_revisions`：执行 `revise` 自动交回论文作者逐条回应并生成新稿件版本 `M`，重新执行四方独立盲审；
-   - 仅当纯文字返修额度用尽仍无法关闭意见时暂停并向用户汇报。
-4. **终审与交付。** 四方关闭重大问题后，用 `audit-manuscript` 带上实际 `--claims-map` 和 `--log`，核对定稿查新与政策。向[独立终审者](review/manuscript-auditor.md)补齐允许材料。按[交付步骤](../docs/state-tools.md#终审导出与独立验包)提交 `finish`，外投附当日复核与 `ai_record`。确认 `ready` 后使用 `package` 导出并核对摘要。跨日外投先按政策变化处理。交给作者审核，不代为投稿。
+1. **核实写作准入。** 按 `plan.research_gate` 检查承诺覆盖和有效证据。需要实验时先对已获授权的 X 单独提交 `rerun`。稳定的主张另做独立 `significance`；有多项结果时由[研究顾问](research/advisor.md)比较证明、假设和成本。
+2. **定位、设计与写作。** 按[投稿规范](../docs/publication.md)执行：
+   - 委派[投稿分析员](writing/venue-analyst.md)比较可行目标，交[政策复核者](review/policy-reviewer.md)独立核对，用 `venue_lock` 锁定版本。
+   - 委派[大纲设计者](writing/outline-designer.md)在同一步内参考同类论文组织并产出大纲、符号表与结构化 `sections`（可选另附 `analysis`），登记 `outline` 并取得[独立大纲审查](review/outline-reviewer.md)批准后提交 `write`。
+   - [作者](writing/writer.md)编写英文 LaTeX 和 `claims-map.json` 并本地编译，经独立视觉与编辑检查（可选另附 `editor` 记录）及适用当日政策复查后提交 `preflight`，用同一组文件提交 `manuscript`。
+3. **角色切片四方盲审与增量返修闭环**：
+   - `pack --role referee --referee-role <角色>` 按角色裁剪最小必要上下文（`correctness`、`novelty`、`fit`、`writing` 互不传入无关底层文件）。
+   - 纯文字返修（`revise`）冻结新稿件时，工具自动执行确定性 `manuscript_diff`：若定理、引理、证明、数学公式、算法、引文键与 `claims-map` 零改动，自动继承前版已通过的 `correctness`/`novelty` 独立审稿记录，仅需重新派发未通过或受排版影响的盲审角色（如 `writing`/`fit`）；若任意数学或引文发生改动，自动强制全量四方重审。
+   - 技术或覆盖缺口退回研究（`withdraw` / `reopen`）；重大政策变更用 `retarget`；纯文字返修超 `max_revisions` 时暂停向用户汇报。
+4. **终审与交付。** 四方关闭重大问题后，用 `audit-manuscript` 带上 `--claims-map` 和 `--log` 静态扫描，交[独立终审者](review/manuscript-auditor.md)审查并按[交付步骤](../docs/state-tools.md#终审导出与独立验包)提交 `finish`，确认 `ready` 后用 `package` 导出并核对摘要。交给作者审核，不代为投稿。
 
 ### 专项模式
 

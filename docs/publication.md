@@ -12,7 +12,7 @@
 ## 锁定与改投
 
 - `rank-venues` 先检查硬条件，再按读者、证据、篇幅、时间、成本以 30/25/20/15/10 加权。费用未知时成本项不加分，有硬上限时排除。用 `only` 保留用户唯一指定目标。`ceiling` 与 `fee` 采用相同币种的最小单位整数。
-- 外投 `venue_lock` 的 `comparison.candidates` 各含 `policy`、五项 `scores` 和 `reasons`。锁定的政策须与首选完全一致。事件另附比较文件 `candidates`、规则定位 `file`、模板清单 `template`、独立复核 `report` 和结构化 `profile`。按官方来源填写期次、截止时间、版式、声明、AI 使用与费用。完整字段见 [submission_profile](../tools/checks.py)。
+- 外投 `venue_lock` 的 `comparison.candidates` 各含 `policy`、五项 `scores` 和 `reasons`。锁定的政策须与首选完全一致。事件另附比较文件 `candidates`、规则定位 `file`、模板清单 `template`、独立复核 `report` 和结构化 `profile`。按官方来源填写期次、截止时间、版式、声明、AI 使用与费用。完整字段见 [submission_profile](../tools/crypto_checks/novelty_venue.py)。
 - 只有固定截止日期延后时，用 `deadline_update` 登记当日来源和独立复核。其他规则或目标变化用 `retarget` 记录原因与差异，重新锁定、审大纲、编译和审稿。若改变核心贡献，先让用户重选。
 - 无可核外投目标时，在内部报告的 `rules.fallback` 说明原因和重定位条件。保留相同的学术核查要求。
 
@@ -38,7 +38,7 @@
 | 创新性 | 已有覆盖链、最强基线、剩余贡献及重要性 |
 | 目标匹配 | 读者价值、论证可读性、篇幅、匿名及政策 |
 
-采用 Reject、Weak Reject、Borderline、Weak Accept、Accept 并说明置信度。每项问题有位置、严重性、修复证据和复验人。存在重大异议时不得靠多数票通过。技术问题回研究，覆盖问题回查新，文字问题回作者，政策问题重新选目标。采纳或驳回的依据另存为版本化回应文件。新稿件版本必须分别登记四份新报告，不能复用旧报告路径。具体提交顺序见[工具手册](state-tools.md)。
+采用 Reject、Weak Reject、Borderline、Weak Accept、Accept 并说明置信度。每项问题有位置、严重性、修复证据和复验人。存在重大异议时不得靠多数票通过。技术问题回研究，覆盖问题回查新，文字问题回作者，政策问题重新选目标。采纳或驳回的依据另存为版本化回应文件。新稿件版本默认须分别登记四份新报告，不能复用旧报告路径；仅在纯文字返修（`revise`）经工具确定性 `manuscript_diff` 证实数学环境、公式、引文与 `claims-map` 零改动时，前版已通过的 `correctness`/`novelty` 独立审稿由 `carried_reviews` 自动继承，其余受影响角色仍须提交独立新报告。具体提交顺序见[工具手册](state-tools.md)。
 
 ## 最终交付条件
 
