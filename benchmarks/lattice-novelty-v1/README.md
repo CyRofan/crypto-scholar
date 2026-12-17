@@ -1,4 +1,4 @@
-# 第三阶段 · 格密码论文查新盲测
+# 格密码论文查新盲测 · v1
 
 修订后共 **20/20 题**分类正确，按预设标准逐项核对，20 题均给出了支持分类的原文和推导或反例。14 个被覆盖的主张都被识别，6 个不成立的推导都未被误判成覆盖。**前测已全对，未观察到分类准确率提升。** 本轮可复现的改进是拦截自相矛盾的查新记录。
 
@@ -21,17 +21,17 @@
 
 ## 系统改了什么
 
-查新文字提示现要求先分清直接重述、数学推论和通用转换。依赖两篇论文时写出桥接步骤，比较概率和优势前统一定义。发现无法套用的路径时，检查是否存在别的给定条件可以补足前提。参见[查新提示词](../../prompts/discovery/novelty.md)。
+查新文字提示现要求先分清直接重述、数学推论和通用转换。依赖两篇论文时写出桥接步骤，比较概率和优势前统一定义。发现无法套用的路径时，检查是否存在别的给定条件可以补足前提。参见[查新提示词](../../prompts/discovery/novelty-reviewer.md)。
 
 另做了工具一致性测试。修订前，给 `novelty` 的结构化输入只写 `decision=clear`，即使 direct 字段是“原文有完全相同的命题”，residual 是“没有新贡献”，仍返回 `eligible=true`。同一份旧输入现在返回 false，因为缺少可核对的路径和检索范围。没有依靠中文关键词猜测语义。
 
 - [验证工具](../../tools/checks.py)核对覆盖路径、来源编号、原文定位、前提映射和断点。完整覆盖、部分覆盖或关键未知的路径均不能被标为 clear。若提交线性界，漏项时禁止判完整覆盖。即使一条路径已断裂，也需独立记录检索范围和剩余贡献。
-- [研究流程](../../tools/workflow.py)在正式推荐 clear 课题及登记主张时执行检查。旧版可重放，[操作说明](../../docs/10-状态与验证工具.md)记录了补查和升版方式。
-- [回归测试](../../tests/test_lattice_bench.py)用前测 11 个已覆盖案例构造相互矛盾的 full 与 clear，核对每条均被拒绝。这些是根据已知答案生成的工具用例，与盲测分开计算。工具无法识别故意误填但内部一致的证据。
+- [研究流程](../../tools/workflow.py)在正式推荐 clear 课题及登记主张时执行检查。旧版可重放，[操作说明](../../docs/state-tools.md)记录了补查和升版方式。
+- [回归测试](../../tests/test_lattice_benchmark.py)用前测 11 个已覆盖案例构造相互矛盾的 full 与 clear，核对每条均被拒绝。这些是根据已知答案生成的工具用例，与盲测分开计算。工具无法识别故意误填但内部一致的证据。
 
 ## 方法和边界
 
-2026-12-16 在当前 Codex 会话组织。先冻结 A、B、H 和预期标签，随后按相同标准追加 X 并在其前测前冻结单独答案。A、B、X 前测各一名不继承父对话的子代理。修改提示词后 A、B、X、H 各换一名新子代理。每个上下文只收到组名、读取范围和交付要求，可检索公开论文原文，无答案或来源名单。每组内共享上下文，有关联题。使用同一产品的子代理，文件隔离靠指令，未设置操作系统级隔离。未在 Antigravity 上重新测量。
+测试于 2026-12-16 在 Codex 中进行。先冻结 A、B、H 和预期标签，随后按相同标准追加 X 并在其前测前冻结单独答案。A、B、X 前测各一名不继承父对话的子代理。修改提示词后 A、B、X、H 各换一名新子代理。每个上下文只收到组名、读取范围和交付要求，可检索公开论文原文，无答案或来源名单。每组内共享上下文，有关联题。使用同一产品的子代理，文件隔离靠指令，未设置操作系统级隔离。未在 Antigravity 上重新测量。
 
 样本来源包括 5 篇格密码或格数学论文以及 1 篇一般转换论文。题目是从原文提炼的待审主张、参数推论与对照变体。没有拿 20 篇未发表论文去判断原创性。部分题保留了显眼的常数，模型可能见过公开论文。留出题与主测共用文献，仅检验同族新命题。每组一次，无独立密码学专家评分，原文核对由协调模型完成。尤其是 [ML-KEM-768 预印本](https://arxiv.org/pdf/2609.09983#page=3)，只确认相同声明已公开，未复算其证书。
 
@@ -39,11 +39,11 @@ N 是拒绝错误推理，不能据此断言某个命题一定新颖。未测真
 
 ## 复核入口
 
-[统一盲审指令](protocol.md) · [预设评分规则](scoring.md) · [逐题原文与推导](solutions.md) · [复算与隔离](replay.md) · [评分程序](score.py)
+[统一盲审指令](blind-review.md) · [预设评分规则](rubric.md) · [逐题原文与推导](rationale.md) · [复算与隔离](reproduction.md) · [评分程序](score.py)
 
 | 组 | 输入 | 前测原始回答 | 修订后原始回答 |
 |---|---|---|---|
-| A | [题目](A.json) | [reader_s](baseline/A.json) | [reader_v](after/A.json) |
-| B | [题目](B.json) | [reader_t](baseline/B.json) | [reader_w](after/B.json) |
-| X | [题目](X.json) | [reader_u](baseline/X.json) | [reader_y](after/X.json) |
-| H | [题目](H.json) | 保留至修订后 | [reader_x](after/H.json) |
+| A | [题目](cases/main-a.json) | [reader_s](results/baseline/main-a.json) | [reader_v](results/revised/main-a.json) |
+| B | [题目](cases/main-b.json) | [reader_t](results/baseline/main-b.json) | [reader_w](results/revised/main-b.json) |
+| X | [题目](cases/extension.json) | [reader_u](results/baseline/extension.json) | [reader_y](results/revised/extension.json) |
+| H | [题目](cases/holdout.json) | 保留至修订后 | [reader_x](results/revised/holdout.json) |

@@ -28,7 +28,7 @@ python3 -B tools/harness.py apply demo --at 0 <<'JSON'
 JSON
 ```
 
-`rank` 单独读取上面 topics 数组，不要求文件存在。可把返回的 topics 直接交给 offer，工具会重算 score 和 excluded，核对实际档案。课题内容、评分依据或档案变更必须升版，禁止沿用旧 ID。六项评分顺序见[选题规范](03-自主选题与评价规范.md)。四种 novelty 值为 clear（已查范围未发现覆盖）、unknown（尚未排除）、partial（部分覆盖）、covered（已覆盖）。unknown 还要给 `doubt` 具体疑点。得分和查新标记须有证据。等待用户选择后，分别提交下列事件，每行是一次独立操作。
+`rank` 单独读取上面 topics 数组，不要求文件存在。可把返回的 topics 直接交给 offer，工具会重算 score 和 excluded，核对实际档案。课题内容、评分依据或档案变更必须升版，禁止沿用旧 ID。六项评分顺序见[选题规范](topic-selection.md)。四种 novelty 值为 clear（已查范围未发现覆盖）、unknown（尚未排除）、partial（部分覆盖）、covered（已覆盖）。unknown 还要给 `doubt` 具体疑点。得分和查新标记须有证据。等待用户选择后，分别提交下列事件，每行是一次独立操作。
 
 ```jsonl
 {"op":"select","topic":"T01@1","user":"用户实际选题原话","commitment":"固定游戏 G 和基线 B，改善查询损失","target":"暂定 PKC"}
@@ -84,7 +84,7 @@ progress 只记录有凭据的进展。不能完成的轮次可用 `{"op":"abort
 {"op":"finish","id":"M01@1","checks":{"novelty":true,"policy":true,"disclosure":true,"anonymous":true,"compiled":true,"citations":true,"reproduction":true,"responses":true,"packages":true},"report":{"file":"reviews/v1/final.md","context":"auditor","independent":true}}
 ```
 
-write 前按[投稿规范](08-论文撰写与投稿规范.md)核实正式目标。finish 前对 correctness、novelty、fit 分别提交独立 review。cleared 代表没有未关闭重大问题。每个检查项都需在审计报告中提供对应依据，不适用须解释。程序只查 PDF 文件头，编译、排版与匿名仍须读成稿。审计通过也不自动投稿。
+write 前按[投稿规范](publication.md)核实正式目标。finish 前对 correctness、novelty、fit 分别提交独立 review。cleared 代表没有未关闭重大问题。每个检查项都需在审计报告中提供对应依据，不适用须解释。程序只查 PDF 文件头，编译、排版与匿名仍须读成稿。审计通过也不自动投稿。
 
 | 操作 | 事件示例与约束 |
 |---|---|

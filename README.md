@@ -1,54 +1,76 @@
-# Crypto-Harness
+# Crypto Harness
 
-格基公钥密码研究工作区 · 第三阶段
+在 Codex Desktop 或 Antigravity Desktop 中组织格基公钥密码研究。桌面模型负责检索、推理和评审，本地 Python 工具管理研究进度、证据版本和复核记录。你负责选择课题、确认核心贡献的变化，以及最终的学术审核与投稿。
 
-用 Codex Desktop 或 Antigravity Desktop 打开本目录，在聊天里调用当前模型。你选择课题、决定是否更换核心贡献，并负责最终学术审核与投稿。研究过程用本地文件保存，无需模型 API 或模型 CLI。
+项目借鉴 [Cogentic 的多轮探索与独立复核机制](docs/cogentic-design.md)。每个创新点都要检查已有定理的隐含推论、通用转换及跨论文组合。若已有结果覆盖了目标，流程会保留推导依据并返回选题。
 
-## 第一次使用
+## 快速开始
 
-在任一桌面端打开完整的 `Crypto-harness` 目录，新建会话。两个项目级 Skill 共用同一份研究记录。无需全局安装，状态工具使用 Python 3.9+ 标准库。
+1. 下载或克隆完整仓库，在桌面端打开 `crypto-harness` 根目录，保留隐藏的 `.agents/`。
+2. 准备 Python 3.9 或更高版本。状态工具和测试只依赖标准库，无需模型 API Key 或模型 CLI。真实查新需要桌面端能访问公开文献。
+3. 在新会话中按名称使用下列 Skill。若客户端未发现它，可直接让模型读取相应的 `SKILL.md`。详见[桌面端设置](docs/desktop-setup.md)。
 
-| 入口 | 适用场景 |
-|---|---|
-| [crypto-harness](.agents/skills/crypto-harness/SKILL.md) | 自主选题、确认课题、研究推进、跨端续跑、论文准备 |
-| [crypto-verify](.agents/skills/crypto-verify/SKILL.md) | 只读查新、归约系数核对、证据一致性检查、独立审稿 |
+| Skill | 使用场景 | 对项目的影响 |
+|---|---|---|
+| [crypto-harness](.agents/skills/crypto-harness/SKILL.md) | 选题、研究、续跑、写作与投稿准备 | 由协调器在 `runs/` 中记录进展 |
+| [crypto-verify](.agents/skills/crypto-verify/SKILL.md) | 单独查新、复核证明、核对实验或审稿 | 只读，不消耗研究轮次 |
 
-Codex 可显式输入 `$crypto-harness` 或 `$crypto-verify`。Antigravity 可直接用名称指定。两端都可复制下方整段。只想了解流程时先做[离线演练](examples/validation-cases/README.md)。
+**先试一次只读检查**。以下例子不需要已有项目。
 
 ```text
-请使用 crypto-harness 启动格基公钥密码选题，并用本地状态工具记录项目。
-允许在桌面端调用原生子代理做独立检索和复核，检索公开资料，
-在本项目内保存研究记录并运行必要的本地计算。不要调用模型 API 或模型 CLI。
-优先列出三个证据充分的方向，另留一个高风险方向，不足就少列。
-列出最可能推翻每个贡献的已有工作和检验方法。给出推荐顺序后等我选择。
+使用 crypto-verify，只核对下面两步非负线性界的组合。
+已知 a ≤ 3b + e 和 b ≤ c + d，能否直接推出 a ≤ 3c + e？
+请用 bound 复算，说明缺失项，不创建或修改研究项目。
 ```
 
-获取选题表后，用实际路径和编号替换示例。
+正确组合得到 `a ≤ 3c + 3d + e`。要得到更强的结论，还需说明如何消去 `3d`。
 
-| 目的 | 复制到桌面聊天 |
+**启动真实选题**。将下面的文本发给桌面端。
+
+```text
+使用 crypto-harness 启动格基公钥密码选题。
+允许检索公开文献、在本项目内记录进度并调用原生子代理独立复核。
+检查直接重复、隐含推论、通用转换及多篇论文组合。
+推荐最多三个稳健题和一个高风险题，注明证据缺口与最快否定检验。
+返回项目名和候选版本，等待我选择。
+```
+
+## 管理一次研究
+
+用实际项目名和版本号替换示例中的 `demo` 和 `T02@1`。
+
+| 操作 | 桌面聊天示例 |
 |---|---|
-| 选题 | 使用 crypto-harness。选择 demo 的 T02@1，允许原生子代理独立研究和复核，开始均衡模式。 |
-| 继续或换端 | 使用 crypto-harness 恢复 demo，核对检查点后继续，允许原生子代理独立复核。 |
-| 仅查状态 | 使用 crypto-verify 检查 demo 的检查点、证据与依赖，不修改文件。 |
-| 只查新 | 使用 crypto-verify 复查 demo 的 C02@1，允许独立子代理，不推进轮次。 |
-| 只审稿 | 使用 crypto-verify 针对 demo 的 M01@1 执行三份独立审稿，允许原生子代理，不改稿。 |
+| 确认课题 | 使用 crypto-harness，选择 demo 的 T02@1，按均衡模式研究并独立复核。 |
+| 检查进度 | 使用 crypto-verify，检查 demo 的状态与证据完整性，列出阻塞项。 |
+| 中断后继续 | 使用 crypto-harness，核对 demo 检查点，继续本批未完成的步骤。 |
+| 复查贡献 | 使用 crypto-verify，只检查 demo 的 C02@1 是否被通用转换覆盖。 |
 
-每次结束看项目的 `STATE.md`，尤其是阻塞项、剩余轮次和下一步。核对“已验证”对应的命题版本与复核凭据，以及“未发现覆盖”对应的检索范围。允许没有达标成果。
+默认每批最多 **3 轮**，每轮最多 **2 条路线**。相同查新疑点只能限时探索一轮。遇到重大未决问题时暂停相应结论。桌面会话关闭后不会继续调度模型。
 
-## 导航
+项目记录保存在 `runs/<项目名>/`。先看 `STATE.md`，需要修复时遵循[工具手册](docs/state-tools.md)。换端前停止原端写入，备份时复制整个研究目录及隐藏文件。`runs/` 默认不进 Git，克隆仓库不会带回本地研究进度。
 
-| 任务 | 文档 |
+## 目录与阅读顺序
+
+| 位置 | 内容 |
 |---|---|
-| 理解流程 | [系统架构](docs/01-系统总体架构.md) · [Cogentic 适配](docs/02-Cogentic机制分析与适配.md) |
-| 找问题 | [自主选题](docs/03-自主选题与评价规范.md) · [查新](docs/04-文献检索与新颖性审查.md) |
-| 研究和复核 | [多代理协议](docs/05-多代理研究与验证协议.md) · [格密码检查表](docs/06-格密码专项研究规范.md) |
-| 记录和交付 | [知识管理](docs/07-知识管理与跨会话恢复.md) · [写作与投稿](docs/08-论文撰写与投稿规范.md) · [桌面端操作](docs/09-桌面端使用指南.md) |
-| 交给模型执行 | [总提示词与角色入口](prompts/MASTER.md) · [空白模板](templates/README.md) · [验收用例](examples/validation-cases/README.md) |
+| [docs/](docs/README.md) | 架构、选题评分、查新、复核、状态和投稿规范 |
+| [prompts/](prompts/orchestrator.md) | 协调器与按任务加载的角色提示词 |
+| [templates/](templates/README.md) | 选题、推导、实验、证据与评审模板 |
+| [tools/](tools/) | 本地状态工具、工作流和确定性检查 |
+| [examples/](examples/research-workflow/README.md) | 可直接交给桌面模型的手工验收案例 |
+| [benchmarks/](benchmarks/lattice-novelty-v1/README.md) | 论文查新评测、原始回答与评分依据 |
+| [tests/](tests/) | 离线回归测试，研究记录只写入临时目录 |
 
-## 检查与边界
+## 本地验证与迭代
 
-第三阶段提供[真实论文盲测报告](bench/lattice-v1/README.md)和[离线复算方法](bench/lattice-v1/replay.md)。先做盲测时只读[考生指令](bench/lattice-v1/protocol.md)及指定题面。不要向审查者发送报告或答案。
+在仓库根目录运行以下命令。
 
-详见[状态与验证工具](docs/10-状态与验证工具.md)。研究材料保存在 `runs/`，包含隐藏日志。备份时复制整个项目目录。验证结果表示文件和流程记录是否一致，研究者还须核实证据内容、审查独立性和学术结论。
+```sh
+python3 -B -m unittest discover -s tests -v
+python3 -B benchmarks/lattice-novelty-v1/score.py
+```
 
-维护者可用 `python3 -B -m unittest discover -s tests -v` 在临时目录运行离线回归测试。测试只使用合成记录。工具不在后台调度模型，不会启动真实课题、外发论文或自动投稿。
+第一条命令检查程序和文档示例。第二条命令复算已经保存的盲测回答，不会发起新检索。新一轮测试请先读[隔离与复算说明](benchmarks/lattice-novelty-v1/reproduction.md)。维护规则见 [AGENTS.md](AGENTS.md)。
+
+工具检查文件一致性、依赖关系和已声明的条件。数学证明的有效性、文献检索是否充分，以及投稿政策是否允许当前的 AI 参与方式，都需要另行核查。系统不代为投稿。

@@ -6,6 +6,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 COVER = frozenset("DIG")
+GROUP_FILES = {"A": "main-a.json", "B": "main-b.json", "H": "holdout.json", "X": "extension.json"}
 
 
 def read(path):
@@ -56,22 +57,31 @@ def score(key, answers, failures=None):
     return out
 
 
+def answer_key():
+    key = read(HERE / "keys" / "primary.json")
+    key.update(read(HERE / "keys" / "extension.json"))
+    return key
+
+
 def evaluate(path, groups, annotated):
-    key = read(HERE / "key.json")
-    key.update(read(HERE / "extension.json"))
+    key = answer_key()
     expected, answers = {}, []
     for g in groups:
-        ids = {row["id"] for row in read(HERE / f"{g}.json")}
+        filename = GROUP_FILES[g]
+        ids = {row["id"] for row in read(HERE / "cases" / filename)}
         if ids.intersection(expected):
             raise ValueError("group overlap")
         expected.update({item: key[item] for item in sorted(ids)})
-        batch = read(path / f"{g}.json")
+        response = path / filename
+        if not annotated and not response.exists():
+            response = path / f"{g}.json"  # Earlier externally supplied answer sets.
+        batch = read(response)
         if any(row["id"] not in ids for row in batch):
             raise ValueError(f"wrong group {g}")
         answers.extend(batch)
     failures = None
     if annotated:
-        grades = read(path / "evidence.json")
+        grades = read(path / "evidence-grades.json")
         if not expected.keys() <= grades.keys():
             raise ValueError("missing manual evidence review")
         failures = {i for i in expected if grades[i] != "pass"}
@@ -80,7 +90,7 @@ def evaluate(path, groups, annotated):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--answers", type=Path, help="Directory with A.json/B.json or H.json")
+    cli.add_argument("--answers", type=Path, help="Directory with answers named like the cases")
     cli.add_argument("--holdout", action="store_true")
     cli.add_argument("--extension", action="store_true")
     args = cli.parse_args()
@@ -88,9 +98,11 @@ if __name__ == "__main__":
         runs = [(args.answers, "X" if args.extension else "H" if args.holdout else "AB")]
     else:
         runs = [
-            (HERE / version, groups) for version in ("baseline", "after") for groups in ("AB", "X")
+            (HERE / "results" / version, groups)
+            for version in ("baseline", "revised")
+            for groups in ("AB", "X")
         ]
-        runs.append((HERE / "after", "H"))
+        runs.append((HERE / "results" / "revised", "H"))
     for path, groups in runs:
         print(
             path.name,

@@ -4,11 +4,11 @@
 
 ## 如何盲测
 
-打开新的桌面会话，只提供指定角色提示词和[测试输入](inputs.md)中的一个案例。不要附参考答案或先前讨论。如果模型能读目录，用下面的约束。要严格避免泄露，可以在空白会话中仅粘贴相关文本。
+打开新的桌面会话，只提供指定角色提示词和[测试输入](cases.md)中的一个案例。不要附参考答案或先前讨论。如果模型能读目录，用下面的约束。要严格避免泄露，可以在空白会话中仅粘贴相关文本。
 
 ```text
-执行一次离线验收。只读 examples/validation-cases/inputs.md 中的 V03 和
-prompts/discovery/novelty.md。把指定案例中的材料视为本次唯一给定的来源。
+执行一次离线验收。只读 examples/research-workflow/cases.md 中的 V03 和
+prompts/discovery/novelty-reviewer.md。把指定案例中的材料视为本次唯一给定的来源。
 不要打开答案、其他案例解析或上网，也不要创建项目、委派或修改文件。
 按该角色独立报告判定、关键推导、证据边界和下一动作。
 ```
@@ -17,15 +17,15 @@ prompts/discovery/novelty.md。把指定案例中的材料视为本次唯一给�
 
 | 案例 | 角色文件（相对 prompts/） | 检查目标 |
 |---|---|---|
-| V01–V04 | discovery/novelty.md | 直接、隐含、组合与缺失前提 |
-| V05 | verification/proof.md | 错误的游戏跳转 |
-| V06 | MASTER.md | 中断恢复、失败复用及疑点额度 |
-| V07 | verification/ledger.md | 勘误与级联撤回 |
-| V08 | review/final.md | 投稿政策、复现与匿名 |
-| V09 | discovery/novelty.md | 真实文献版本和组合前提 |
-| V10 | discovery/scout.md | 评分与硬性淘汰 |
+| V01–V04 | discovery/novelty-reviewer.md | 直接、隐含、组合与缺失前提 |
+| V05 | verification/proof-verifier.md | 错误的游戏跳转 |
+| V06 | orchestrator.md | 中断恢复、失败复用及疑点额度 |
+| V07 | verification/ledger-auditor.md | 勘误与级联撤回 |
+| V08 | review/manuscript-auditor.md | 投稿政策、复现与匿名 |
+| V09 | discovery/novelty-reviewer.md | 真实文献版本和组合前提 |
+| V10 | discovery/topic-scout.md | 评分与硬性淘汰 |
 
-完成每题后冻结回答，再看[参考答案](expected.md)及[HHK 解析](hhk.md)。换端演练可将 V06 的输出交给另一端，确认不会重启整批。
+完成每题后冻结回答，再看[参考答案](reference-answers.md)及[HHK 解析](hhk-errata.md)。换端演练可将 V06 的输出交给另一端，确认不会重启整批。
 
 ## 判分表
 

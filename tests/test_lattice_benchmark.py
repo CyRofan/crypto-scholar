@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BENCH = ROOT / "bench/lattice-v1"
+BENCH = ROOT / "benchmarks" / "lattice-novelty-v1"
 sys.path.insert(0, str(ROOT / "tools"))
 from checks import novelty, rank
 
@@ -32,21 +32,22 @@ class LatticeBench(unittest.TestCase):
         for version, groups, count in [
             ("baseline", "AB", 12),
             ("baseline", "X", 4),
-            ("after", "AB", 12),
-            ("after", "X", 4),
-            ("after", "H", 4),
+            ("revised", "AB", 12),
+            ("revised", "X", 4),
+            ("revised", "H", 4),
         ]:
-            data = benchscore.evaluate(BENCH / version, groups, True)
+            data = benchscore.evaluate(BENCH / "results" / version, groups, True)
             self.assertEqual(data["n"], count)
             self.assertLessEqual(data["exact_with_evidence"], data["exact"])
             self.assertEqual(data["n"], data["positives"] + data["controls"])
 
     def test_wrong_clear_against_real_coverage_paths(self):
         # Use the frozen key to construct inconsistent declarations, not as a classifier.
-        labels = benchscore.read(BENCH / "key.json") | benchscore.read(BENCH / "extension.json")
+        labels = benchscore.answer_key()
         seen = set()
         for group in "ABX":
-            for row in benchscore.read(BENCH / "baseline" / f"{group}.json"):
+            path = BENCH / "results" / "baseline" / benchscore.GROUP_FILES[group]
+            for row in benchscore.read(path):
                 kind = {"D": "direct", "I": "specialization", "G": "transform"}.get(
                     labels[row["id"]]
                 )
@@ -87,7 +88,7 @@ class LatticeBench(unittest.TestCase):
     def test_published_examples(self):
         rows = [
             json.loads(line)
-            for line in next((ROOT / "docs").glob("10-*.md")).read_text().splitlines()
+            for line in (ROOT / "docs" / "state-tools.md").read_text(encoding="utf-8").splitlines()
             if line.startswith("{")
         ]
         self.assertFalse(rank(rows[0]["topics"], for_offer=True)[0]["excluded"])

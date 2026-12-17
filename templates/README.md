@@ -16,4 +16,4 @@
 | [主张与交付核对](manuscript-audit.md) | paper/audit.md | 作者与成稿审计员 |
 | [审稿意见](referee-report.md) | reviews/M01-v1/correctness.md 等 | 独立审稿者 |
 
-同一项目的公共文件由协调器统一合并。目录约定和版本规则见[知识管理](../docs/07-知识管理与跨会话恢复.md)。
+同一项目的公共文件由协调器统一合并。目录约定和版本规则见[知识管理](../docs/project-state.md)。
