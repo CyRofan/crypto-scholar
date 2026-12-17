@@ -6,7 +6,7 @@
 
 | 要改的行为 | 首先检查 | 同步核对 |
 |---|---|---|
-| Agent 入口与角色职责 | [.agents/skills/](.agents/skills/)、[协调器](prompts/orchestrator.md) | [Agent 客户端指南](docs/agent-setup.md)、[角色协议](docs/research-rounds.md) |
+| Agent 入口与角色职责 | [技能源](.agents/skills/)、[Claude Code 入口](.claude/skills/)、[协调器](prompts/orchestrator.md) | [Agent 客户端指南](docs/agent-setup.md)、[角色协议](docs/research-rounds.md)、[入口测试](tests/test_skill_entries.py) |
 | 研究方向与领域验证 | [领域画像](docs/domain-profiles.md)、[通用验证](docs/cryptography-verification.md)、[格密码专项](docs/lattice-cryptography.md) | [workflow.py](tools/workflow.py)、[checks.py](tools/checks.py)、[状态测试](tests/test_harness.py) |
 | 选题与覆盖判定 | [选题规范](docs/topic-selection.md)、[查新规范](docs/novelty-review.md)、[checks.py](tools/checks.py) | `prompts/discovery/`、[覆盖矩阵](templates/novelty-matrix.md)、评分和边界测试 |
 | 命令、日志与恢复 | [harness.py](tools/harness.py)、[workflow.py](tools/workflow.py) | [状态契约](docs/project-state.md)、[命令示例](docs/state-tools.md)、[状态测试](tests/test_harness.py) |
@@ -16,7 +16,9 @@
 
 ## 修改约定
 
-- 共用同一份工作流。主控入口是 `crypto-scholar`，只读入口是 `crypto-verify`。保持目录名、`SKILL.md` 的 name 与默认调用示例一致。仓库本地工具（`tools/`）保持 model-free，不引入模型 SDK、模型 CLI 依赖或常驻服务（宿主 Agent 自身底层所连模型以及经用户明确授权的外部模型 API/CLI 复核不受此限）。默认兼容 Python 3.9+，优先用标准库。
+- 共用同一份工作流。主控入口是 `crypto-scholar`，只读入口是 `crypto-verify`。保持目录名、`SKILL.md` 的 name 与默认调用示例一致。
+- Claude Code 的 `.claude/skills/<名称>` 仅使用指向 `../../.agents/skills/<名称>` 的相对目录符号链接。技能正文只维护在 `.agents/skills/`，角色提示词只维护在 `prompts/`。
+- 仓库本地工具（`tools/`）保持 model-free，不引入模型 SDK、模型 CLI 依赖或常驻服务（宿主 Agent 自身底层所连模型以及经用户明确授权的外部模型 API/CLI 复核不受此限）。默认兼容 Python 3.9+，优先用标准库。
 - 目录、文档和提示词使用英文小写连字符，Python 模块用 `snake_case`，测试用 `test_*.py`。保留 `README.md`、`AGENTS.md`、`SKILL.md` 等约定入口。改名时更新 Markdown、文本路径、示例、测试和清单，注意大小写敏感的文件系统。
 - 工作流规则放在 `tools/workflow.py`，可独立复用的确定性检查放在 `tools/checks.py`，文件读写和命令解析放在 `tools/harness.py`。修改事件前考虑历史重放。旧记录保留原版本语义，新提交按当前规则校验。变更事件时覆盖成功、拒绝和历史恢复。修改[工具手册](docs/state-tools.md)中的事件示例时，按实际顺序在临时目录验证，避免跳过必须的前置步骤。
 - 研究记录只由协调器通过状态工具写入。先核实 `verify`、`status` 和 `plan`，以当前 rev 提交事件。不要手改 `STATE.md`、`.harness.json`、锁文件或冻结证据。修订用新版本，引用失效需检查依赖者（含受影响的已验证子目标）。维护测试写入临时目录，调用命令时把 `--root` 放在子命令前。

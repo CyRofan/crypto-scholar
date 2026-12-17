@@ -10,10 +10,17 @@
 
 按[首页快速开始](../README.md)打开完整项目根目录；如需先用只读算例检查工具调用，可参考[状态与验证工具](state-tools.md)。Lean、EasyCrypt、Tamarin 等形式化工具与 LaTeX 分别在需要形式化验证和排版时使用。
 
-| 当前入口 | 使用方式 |
-|---|---|
-| [主控](../.agents/skills/crypto-scholar/SKILL.md) | 启动选题；用户拍板后全自动推进至成稿审计，或中断续跑 |
-| [只读复核](../.agents/skills/crypto-verify/SKILL.md) | 查看记录、检查归约或独立审查，不创建项目 |
+## 选择客户端入口
+
+在仓库根目录新建会话。把下表中的研究方向换成自己的方向即可。主控会自动组织文献调研与独立查新，在候选课题处等你选择。只读示例中的 `demo` 需替换为已有项目名。
+
+| 客户端 | 启动研究 | 只读核查 |
+|---|---|---|
+| [Codex](https://developers.openai.com/codex/skills/) | `$crypto-scholar 研究格基门限签名` | `$crypto-verify 仅检查 demo 项目完整性` |
+| [Antigravity](https://antigravity.google/docs/skills/) | `使用 crypto-scholar 研究格基门限签名` | `使用 crypto-verify 仅检查 demo 项目完整性` |
+| [Claude Code](https://code.claude.com/docs/en/skills) | `/crypto-scholar 研究格基门限签名` | `/crypto-verify 仅检查 demo 项目完整性` |
+
+三端读取同一份[主控技能](../.agents/skills/crypto-scholar/SKILL.md)、[只读技能](../.agents/skills/crypto-verify/SKILL.md)和[角色提示词](../prompts/)。Claude Code 通过 `.claude/skills/<名称>` 的相对目录符号链接访问 `.agents/skills/<名称>`。请保留两个隐藏目录及完整仓库结构。
 
 ## 独立验证与外部模型调用
 
@@ -39,10 +46,17 @@
 | 工具或依赖不可用 | 记录未完成的计算及其影响，可继续无关推导 |
 | 配额或上下文将尽 | 优先保存最近证据、未完步骤和检查点。恢复后不重跑已完成步骤 |
 
-## 技能发现与跨端协作
+## 排查技能发现问题
 
-打开包含 `docs`、`prompts`、`tools`、`templates` 和隐藏目录 `.agents` 的项目根目录，勿只复制技能子目录。
+1. 打开包含 `tools/` 和 `prompts/` 的仓库根目录，重新建立会话。Claude Code 可输入 `/crypto-` 查看两个候选命令。2026-12-17 在 2.1.267 常规会话中确认两项均可见，同版本 `--bare` 会话未列出它们。
+2. 在根目录运行以下离线检查。预期输出 `OK`，表示符号链接指向共享源目录、技能名称匹配、相对引用可达。客户端是否加载、能否检索和隔离审查还需分别确认。
 
-- **原生支持 `.agents/skills/` 的客户端**（如 [Codex Skills](https://learn.chatgpt.com/docs/build-skills)、[Antigravity Skills](https://antigravity.google/docs/skills/) 等）：打开工作区即可发现 `crypto-scholar` 和 `crypto-verify`。若旧会话未发现，重新打开工作区并新建会话。
-- **使用其他目录约定的客户端**（如 `.claude/skills/`、`.cursor/` 等）：可直接在新会话中说“读取 `.agents/skills/crypto-scholar/SKILL.md` 并按其中协议执行”（只读验证用 `.agents/skills/crypto-verify/SKILL.md`），或在本地按对应客户端习惯为 `.agents/skills/` 下的技能建立软链接。
-- **跨端切换同一项目**：无需在客户端之间传递密钥。先停止原端写入，在新端说“使用 `crypto-verify` 核对 `demo` 的状态与 `plan`，暂不推进”。核对[研究检查点](project-state.md)后，若要继续，明确指定主控技能与项目名。历史提示中的旧主控名改用 `crypto-scholar`，不要改写冻结的文档或重建项目。
+```sh
+python3 -B -m unittest discover -s tests -p test_skill_entries.py -v
+```
+
+3. 若链接被检出成文本文件，请在支持符号链接的环境重新检出。临时可要求客户端“读取 `.agents/skills/crypto-verify/SKILL.md` 并按其中协议执行只读检查”。主控使用 `.agents/skills/crypto-scholar/SKILL.md`。
+
+## 跨端交接
+
+无需在客户端之间传递密钥。先停止原端写入，在新端说“使用 `crypto-verify` 核对 `demo` 的状态与 `plan`，暂不推进”。核对[研究检查点](project-state.md)后，若要继续，明确指定主控技能与项目名。历史提示中的旧主控名改用 `crypto-scholar`，不要改写冻结的文档或重建项目。

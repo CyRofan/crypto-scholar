@@ -7,22 +7,15 @@
 
 ## 快速开始
 
-1. 克隆完整仓库（保留 `.agents/`），准备 Python 3.9+（纯标准库，无需配置额外 API Key）。
-2. 在支持本地文件读写、终端执行、隔离子代理与公开检索的 Agent 客户端（如 Antigravity、Codex、Claude Code、Cursor 等）中打开仓库根目录。
-   - 原生支持 `.agents/skills/` 的客户端（如 Antigravity、Codex）直接用自然语言对话即可触发；其他客户端可在开头加 `使用 crypto-scholar`（详见[客户端设置](docs/agent-setup.md)）。
-3. **两步启动完整研究**：
+1. 克隆完整仓库（保留 `.agents/` 目录和 `.claude/` 下的相对符号链接），准备 Python 3.9+（纯标准库，无需配置额外 API Key）。
+2. 在仓库根目录打开 Codex、Antigravity 或 Claude Code。按[客户端入口表](docs/agent-setup.md)选择主控技能，只需给出研究方向。系统会自动调研、查新并列出候选，等待你选题。
+3. 核对候选后，用实际项目名和课题编号替换示例中的占位内容。
 
 ```text
-# 第 1 步：给出方向，AI 调研查新后停在“待选择”等你拍板
-帮我启动一个密码学研究，方向是格基门限签名，先调研查新并给出候选课题。
-```
-
-```text
-# 第 2 步：选定编号后，AI 全自动跑完证明、验证、写稿、审稿与终审
 选择 <项目名> 的 T01@1，按全自动模式推进直至交付成稿。
 ```
 
-> 若仅需单独查新、核对证明/形式化文件或审稿而不创建项目，可在提示词开头注明 `使用 crypto-verify`（对应 [crypto-verify](.agents/skills/crypto-verify/SKILL.md)）。
+仅需查新、检查证明或审稿时使用 `crypto-verify`，不会启动研究或消耗轮次。
 
 ## 多 Agent 协作
 
