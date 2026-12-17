@@ -83,11 +83,15 @@ def strings(items, field, minimum=0, maximum=None):
 
 def scope_spec(data):
     """Validate a project research-direction specification (broad domain and optional fine-grained focus)."""
-    fields(data, "domain user", "focus profiles constraints checklists")
+    fields(data, "domain user", "focus profiles constraints checklists references")
     out = {
         "domain": string(data["domain"], "domain"),
         "user": string(data["user"], "user"),
     }
+    if "references" in data:
+        out["references"] = strings(data["references"], "references", 1)
+        for key in out["references"]:
+            identifier(key, "S")
     if "focus" in data:
         out["focus"] = string(data["focus"], "focus")
     if "profiles" in data:

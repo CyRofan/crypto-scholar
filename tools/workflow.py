@@ -395,9 +395,10 @@ def apply(s, a, seal, *, replay=False):
             require(phase in phases.split(), f"{PHASE[phase]} 阶段不能执行 {op}")
 
     if op == "scope":
-        check("domain user", "focus profiles constraints checklists", "discover choose")
+        check("domain user", "focus profiles constraints checklists references", "discover choose")
         payload = {k: v for k, v in a.items() if k != "op"}
         s["scope"] = scope_spec(payload)
+        valid(s, s["scope"].get("references", []), "S")
         s["topics"] = []
         s["phase"] = "discover"
     elif op == "offer":
@@ -896,6 +897,18 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
         "excluded_contexts": [],
         "context": {},
     }
+
+    # Only roles with source access receive the user's reading list.
+    if role in ("scout", "summarizer", "researcher", "proof", "adversary", "cross", "novelty"):
+        refs = (s.get("scope") or {}).get("references", [])
+        if refs:
+            packet["scope"]["references"] = {
+                k: s["nodes"][k]["file"] for k in refs if not s["nodes"][k].get("withdrawn")
+            }
+            if len(packet["scope"]["references"]) != len(refs):
+                packet["scope"]["withdrawn_references"] = [
+                    k for k in refs if s["nodes"][k].get("withdrawn")
+                ]
 
     def add_file(path):
         if path and path not in packet["allowed_files"]:

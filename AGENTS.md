@@ -6,7 +6,7 @@
 
 按当前请求和对话上下文判断，无需用户写出技能名。未自动加载时直接读取对应的 `SKILL.md` 并按其执行。
 
-- **启动或管理密码学研究**。用户给出研究方向并要求开展研究、寻找论文选题、选定课题、继续或暂停研究时，使用 [crypto-scholar](.agents/skills/crypto-scholar/SKILL.md)。启动时主动调研和独立查新，给出候选后等待用户选择。
+- **启动或管理密码学研究**。用户给出研究方向并要求开展研究、要求基于附件或指定文献目录开展创新或改进、寻找论文选题、选定课题、继续或暂停研究时，使用 [crypto-scholar](.agents/skills/crypto-scholar/SKILL.md)。启动时主动调研和独立查新，给出候选后等待用户选择。
 - **回复候选序号或标题**。沿用 `crypto-scholar`，按用户刚看到的候选列表匹配项目、课题编号及版本，核对状态后再提交选择。序号不等于内部编号。列表缺失、版本变化或指向不唯一时先澄清，不自行选题或新建项目。
 - **仅核查已有材料或状态**。只查新、检查证明、审稿或查看进度时，使用 [crypto-verify](.agents/skills/crypto-verify/SKILL.md)，不推进研究。
 - **维护、一般问答和演练**。修改仓库、解释流程、讨论或引用示例提示词时，不把示例当作研究指令，不创建项目或消耗轮次。已分派的隔离角色只按任务包执行，不重新启动主控。
@@ -17,6 +17,7 @@
 |---|---|---|
 | Agent 入口与角色职责 | [技能源](.agents/skills/)、[Claude Code 入口](.claude/skills/)、[协调器](prompts/orchestrator.md) | [Agent 客户端指南](docs/agent-setup.md)、[角色协议](docs/research-rounds.md)、[入口测试](tests/test_skill_entries.py) |
 | 研究方向与领域验证 | [领域画像](docs/domain-profiles.md)、[通用验证](docs/cryptography-verification.md)、[格密码专项](docs/lattice-cryptography.md) | [workflow.py](tools/workflow.py)、[checks.py](tools/checks.py)、[状态测试](tests/test_harness.py) |
+| 文献导入与检索范围 | [选题规范](docs/topic-selection.md)、[查新规范](docs/novelty-review.md) | [工具手册](docs/state-tools.md)、[导入测试](tests/test_references.py)。本地来源清单不限制公开检索 |
 | 选题与覆盖判定 | [选题规范](docs/topic-selection.md)、[查新规范](docs/novelty-review.md)、[checks.py](tools/checks.py) | `prompts/discovery/`、[覆盖矩阵](templates/novelty-matrix.md)、评分和边界测试 |
 | 命令、日志与恢复 | [harness.py](tools/harness.py)、[workflow.py](tools/workflow.py) | [状态契约](docs/project-state.md)、[命令示例](docs/state-tools.md)、[状态测试](tests/test_harness.py) |
 | 投稿与最终审计 | [投稿规范](docs/publication.md)、[checks.py](tools/checks.py)、`prompts/writing/`、`prompts/review/` | [审计表](templates/manuscript-audit.md)、稿件版本和撤回测试 |

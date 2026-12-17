@@ -1,5 +1,6 @@
 # Local research material and generated caches
 /runs/
+/references/
 __pycache__/
 *.py[cod]
 .DS_Store

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import re
 import sys
 import tempfile
@@ -17,6 +18,7 @@ from checks import (
     audit_manuscript_files,
     bound,
     crypto,
+    digest,
     evidence,
     fields,
     lattice,
@@ -241,6 +243,8 @@ def render(j, s):
         sc = s["scope"]
         heading = sc["domain"] + (f" / {sc['focus']}" if sc.get("focus") else "")
         lines.extend([f"## 研究范围　{heading}", ""])
+        if sc.get("references"):
+            lines.append(f"- 指定参考文献　{', '.join(sc['references'])}")
         if sc.get("profiles"):
             lines.append(f"- 领域画像　{', '.join(sc['profiles'])}")
         if sc.get("constraints"):
@@ -308,7 +312,80 @@ def render(j, s):
     return "\n".join(lines) + "\n"
 
 
-def execute(base, name, command, at=None, actions=None, *, with_plan=False):
+REFERENCE_TYPES = {".pdf", ".md", ".txt", ".tex", ".bib", ".docx", ".html", ".htm", ".epub", ".rtf"}
+
+
+def reference_actions(root, state, files, action, paths):
+    """Snapshot explicit inputs, then journal only normal register and scope events."""
+    require(isinstance(action, dict) and action.get("op") == "scope",
+            "--reference 只适用于单个 scope 事件")
+    require("references" not in action, "请使用 --reference 或已有来源编号，不能同时指定")
+    apply(deepcopy(state), deepcopy(action), lambda _: None)
+    sources = root / "sources"
+    require(sources.is_dir() and sources.resolve() == sources, "来源目录缺失或包含链接")
+    known, withdrawn, used = {}, set(), set()
+    for key, node in state["nodes"].items():
+        if key.startswith("S"):
+            used.add(key.split("@")[0])
+            fingerprint = files[node["file"]]
+            if node.get("withdrawn"):
+                withdrawn.add(fingerprint)
+            else:
+                known[fingerprint] = key
+    serial = 1
+    refs, events, skipped, copies = [], [], [], []
+    for raw in paths:
+        path = Path(raw)
+        require(path.parts and not path.is_absolute()
+                and all(not part.startswith(".") for part in path.parts),
+                "请指定工作区内的文献文件或子目录")
+        path = Path.cwd() / path
+        require(path.resolve(strict=True) == path and root not in path.parents and path != root,
+                "参考文献不能使用链接或当前研究项目目录")
+        candidates = sorted(path.iterdir()) if path.is_dir() else [path]
+        found = False
+        for item in candidates:
+            ext = item.suffix.lower()
+            if (item.name.startswith((".", "~$")) or item.is_symlink()
+                    or not item.is_file() or ext not in REFERENCE_TYPES):
+                skipped.append(item.name)
+                continue
+            found = True
+            fingerprint = evidence(item.parent, item.name)
+            key = known.get(fingerprint)
+            if not key:
+                require(fingerprint not in withdrawn, f"该文献已撤回，请核查版本 {item.name}")
+                while f"S{serial:02d}" in used:
+                    serial += 1
+                key = f"S{serial:02d}@1"
+                serial += 1
+                known[fingerprint] = key
+                dest = sources / (fingerprint + ext)
+                copies.append((item, dest, fingerprint))
+                events.append(dict(op="register", id=key, deps=[],
+                                   file=dest.relative_to(root).as_posix(),
+                                   location="用户提供的参考文献 " + item.name))
+            if key not in refs:
+                refs.append(key)
+        require(found, f"未找到可登记的参考文献 {path.name}")
+    # All inputs are validated before copying. Never replace a frozen file.
+    with tempfile.TemporaryDirectory(dir=sources) as staging:
+        for item, dest, fingerprint in copies:
+            if dest.exists() or dest.is_symlink():
+                require(not dest.is_symlink() and dest.is_file() and digest(dest) == fingerprint,
+                        f"文献副本与原文不一致 {item.name}")
+                continue
+            temp = Path(staging) / dest.name
+            require(item.resolve(strict=True) == item, "参考文件路径发生变化")
+            with item.open("rb") as src, temp.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+            require(digest(temp) == fingerprint, f"导入期间文件发生变化 {item.name}")
+        for temp in Path(staging).iterdir():
+            os.link(temp, sources / temp.name)
+    return events + [dict(action, references=refs)], skipped
+
+
+def execute(base, name, command, at=None, actions=None, *, with_plan=False, references=()):
     root = project(base, name)
     writing = command in ("apply", "sync")
     with locked(root, writing):
@@ -323,6 +400,9 @@ def execute(base, name, command, at=None, actions=None, *, with_plan=False):
             if command == "apply":
                 require(matches, "STATE.md 缺失或与日志不一致，请先核对后 sync")
                 require(isinstance(actions, list) and actions, "需要非空事件或事件数组")
+                if references:
+                    require(len(actions) == 1, "--reference 只适用于单个 scope 事件")
+                    actions, skipped = reference_actions(root, s, files, actions[0], references)
                 for action in actions:
                     names = set()
                     apply(s, deepcopy(action), names.add)
@@ -374,7 +454,11 @@ def execute(base, name, command, at=None, actions=None, *, with_plan=False):
             result["next"] = "旧查新记录缺结构化路径，重用前请补查并升版"
         if issues:
             result.update(phase="暂停使用，需核查", next="修复一致性问题，禁止放行")
+        if command == "apply" and references:
+            result.update(references=s["scope"]["references"], skipped=skipped)
         if command == "apply" and with_plan and not issues and not legacy:
+            if references:
+                dispatch.update(references=s["scope"]["references"], skipped=skipped)
             dispatch.update(ok=True, rev=result["rev"], evidence=len(files))
             return dispatch
         if command == "status":
@@ -503,6 +587,7 @@ def main():
         if cmd == "apply" or cmd in validators:
             p.add_argument("--input", type=Path, help="默认由标准输入接收 JSON")
         if cmd == "apply":
+            p.add_argument("--reference", action="append", default=[], help="scope 指定参考文件或目录，可重复")
             p.add_argument("--plan", action="store_true", help="成功后只返回同一版本的调度计划和证据数")
         if cmd == "pack":
             p.add_argument("--role", required=True, choices=sorted(ROLE_PROMPTS))
@@ -527,7 +612,7 @@ def main():
             return validators[cmd](data)
         return execute(
             base, args.name, cmd, args.at, data if isinstance(data, list) else [data],
-            with_plan=args.plan,
+            with_plan=args.plan, references=args.reference,
         )
     if cmd == "list":
         require(not base.is_symlink(), "不可使用链接目录")
