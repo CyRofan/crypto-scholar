@@ -315,6 +315,46 @@ def render(j, s):
 REFERENCE_TYPES = {".pdf", ".md", ".txt", ".tex", ".bib", ".docx", ".html", ".htm", ".epub", ".rtf"}
 
 
+def reference_file(item):
+    return (not item.name.startswith((".", "~$")) and not item.is_symlink()
+            and item.suffix.lower() in REFERENCE_TYPES and item.is_file())
+
+
+def discover_references():
+    """Return coordinator-only candidates. Relevance depends on the user's goal."""
+    folder = Path("references")
+    candidates, skipped, duplicates, seen = [], [], {}, {}
+    result = {"candidates": candidates, "skipped": skipped, "duplicates": duplicates}
+    try:
+        if folder.is_symlink():
+            skipped.append("references/")
+            return result
+        if not folder.exists():
+            return result
+        root = folder.resolve(strict=True)
+        if root != Path.cwd() / folder:
+            skipped.append("references/")
+            return result
+        for item in sorted(root.iterdir()):
+            name = (folder / item.name).as_posix()
+            try:
+                if not reference_file(item):
+                    skipped.append(name)
+                    continue
+                fingerprint = evidence(root, item.name)
+            except (OSError, ValueError, RecursionError):
+                skipped.append(name)
+                continue
+            if fingerprint in seen:
+                duplicates[name] = seen[fingerprint]
+            else:
+                seen[fingerprint] = name
+                candidates.append(name)
+    except OSError:
+        skipped.append("references/")
+    return result
+
+
 def reference_actions(root, state, files, action, paths):
     """Snapshot explicit inputs, then journal only normal register and scope events."""
     require(isinstance(action, dict) and action.get("op") == "scope",
@@ -346,8 +386,7 @@ def reference_actions(root, state, files, action, paths):
         found = False
         for item in candidates:
             ext = item.suffix.lower()
-            if (item.name.startswith((".", "~$")) or item.is_symlink()
-                    or not item.is_file() or ext not in REFERENCE_TYPES):
+            if not reference_file(item):
                 skipped.append(item.name)
                 continue
             found = True
@@ -568,6 +607,7 @@ def main():
     }
     for cmd in (
         "init",
+        "references",
         "status",
         "verify",
         "plan",
@@ -580,8 +620,11 @@ def main():
         *validators,
     ):
         p = sub.add_parser(cmd)
-        if cmd not in ("list", "formal") and cmd not in validators:
+        if cmd not in ("list", "formal", "references") and cmd not in validators:
             p.add_argument("name")
+        if cmd == "init":
+            p.add_argument("--no-default-references", action="store_true",
+                           help="不检查当前目录下的 references/")
         if cmd in ("apply", "sync"):
             p.add_argument("--at", type=int, required=True, help="预期检查点编号")
         if cmd == "apply" or cmd in validators:
@@ -623,8 +666,15 @@ def main():
                 if p.is_dir() and not p.is_symlink() and (p / JOURNAL).is_file()
             )
         }
+    if cmd == "references":
+        return discover_references()
     if cmd == "init":
-        return make(base, args.name)
+        result = make(base, args.name)
+        if not args.no_default_references:
+            discovery = discover_references()
+            if discovery["candidates"] or discovery["skipped"]:
+                result["reference_discovery"] = discovery
+        return result
     if cmd == "plan":
         return plan(base, args.name)
     if cmd == "pack":

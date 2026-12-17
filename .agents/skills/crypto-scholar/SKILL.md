@@ -7,7 +7,7 @@ description: 启动密码学研究、基于论文附件或文献目录按指定�
 
 以本文件向上三级的仓库根目录为工作目录。正式研究先读[协调器协议](../../../prompts/orchestrator.md)，按当前操作查阅[工具手册](../../../docs/state-tools.md)对应小节、领域与角色文件。同一上下文内复用未变规范。查看与演练只读，不创建项目或消耗轮次。
 
-- 项目不明确先用 `python3 -B tools/harness.py list`。仅新建时用 `init`。结合用户目标、明确指定的附件或文件夹确定方向，仍有歧义再询问。按[统一输入规则](../../../docs/topic-selection.md)登记 `scope` 和可选参考文献，独立五层查新后排序并 `offer`，等待用户明确选题。核心贡献需重选时同样等待。
+- 项目不明确先用 `python3 -B tools/harness.py list`。仅新建时用 `init`，默认按[统一输入规则](../../../docs/topic-selection.md)筛读 `references/` 候选，合并附件和指定资料，登记 `scope` 与相关文献。用户排除默认目录时用 `init --no-default-references`。方向仍有歧义再询问。外部调研与独立五层查新后排序并 `offer`，等待用户明确选题。核心贡献需重选时同样等待。
 - 恢复或选择前核查 `verify`、`status` 和 `plan`。选定后 `select` 默认 `mode="autonomous"`。每步以当前 rev 用 `apply --at <rev> --plan` 落盘，按返回计划持续推进到协议规定的退出点。缺少计划先核查回执与状态，禁止重复提交。不要手改检查点或冻结证据。
 - 按协议用 `pack` 隔离分派，完整保留独立复核、查新、三方盲审与终审。无法隔离时交接新会话。未经明确授权禁止外部模型 API/CLI，禁止自动投稿或公开未发表材料。
 - 结束前复读 `verify`、`plan` 和 STATE.md，中文汇报证据、局限、产物与下一步。`ready` 仅表示待作者审核。

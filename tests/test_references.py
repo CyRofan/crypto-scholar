@@ -18,7 +18,7 @@ class ReferenceInputs(unittest.TestCase):
         self.folder.mkdir()
         self.scope = dict(op="scope", domain="门限签名", focus="降低通信量",
                           constraints="安全模型不变", user="参考这些文献降低通信量")
-        self.cli("init", "demo")
+        self.assertNotIn("reference_discovery", self.cli("init", "demo"))
 
     def cli(self, *args, data=None, code=0):
         result = subprocess.run(
@@ -27,6 +27,49 @@ class ReferenceInputs(unittest.TestCase):
         )
         self.assertEqual(result.returncode, code, result.stderr or result.stdout)
         return json.loads(result.stderr if code == 2 else result.stdout)
+
+    def test_default_discovery_is_optional_and_non_recursive(self):
+        folder = self.cwd / "references"
+        folder.mkdir()
+        self.assertNotIn("reference_discovery", self.cli("init", "empty"))
+        (folder / "a.pdf").write_bytes(b"%PDF-1.4\nfixture")
+        (folder / "copy.pdf").write_bytes((folder / "a.pdf").read_bytes())
+        (folder / "b.txt").write_text("other subject", encoding="utf-8")
+        (folder / "nested").mkdir()
+        (folder / "nested/private.txt").write_text("private", encoding="utf-8")
+        (folder / "alias.pdf").symlink_to(folder / "a.pdf")
+        for name in ("bad.pdf", ".private.txt", "run.sh", "~$temp.docx"):
+            (folder / name).write_bytes(b"skip")
+
+        self.assertNotIn("reference_discovery",
+                         self.cli("init", "excluded", "--no-default-references"))
+        result = self.cli("init", "auto")
+        discovery = result["reference_discovery"]
+        self.assertEqual(result["rev"], 0)
+        self.assertEqual(discovery, self.cli("references"))
+        self.assertEqual(discovery["candidates"], ["references/a.pdf", "references/b.txt"])
+        self.assertEqual(discovery["duplicates"], {"references/copy.pdf": "references/a.pdf"})
+        self.assertEqual(len(discovery["skipped"]), 6)
+        self.assertNotIn("nested/private", str(discovery))
+        self.assertEqual(self.cli("status", "auto")["state"]["nodes"], {})
+
+        # Simulate the coordinator selecting only the relevant paper.
+        plan = self.cli("apply", "auto", "--at", "0", "--plan", "--reference",
+                        discovery["candidates"][0], data=self.scope)
+        self.assertEqual([task["role"] for task in plan["tasks"]], ["scout", "novelty"])
+        pack = self.cli("pack", "auto", "--role", "scout")
+        self.assertEqual(len(pack["allowed_files"]), 1)
+        self.assertNotIn("b.txt", str(pack))
+        (folder / "later.txt").write_text("later", encoding="utf-8")
+        self.assertEqual(self.cli("pack", "auto", "--role", "scout"), pack)
+        self.assertEqual(self.cli("verify", "auto")["rev"], 2)
+
+    def test_default_folder_link_is_ignored(self):
+        (self.folder / "private.txt").write_text("private", encoding="utf-8")
+        (self.cwd / "references").symlink_to(self.folder, target_is_directory=True)
+        discovery = self.cli("init", "linked")["reference_discovery"]
+        self.assertEqual(discovery["candidates"], [])
+        self.assertEqual(discovery["skipped"], ["references/"])
 
     def test_multiple_inputs_and_replay(self):
         pdf = self.folder / "a.PDF"
@@ -71,7 +114,7 @@ class ReferenceInputs(unittest.TestCase):
         (self.cwd / "attachments/extra.pdf").write_bytes(b"%PDF-1.4\nfixture")
         (self.cwd / "scope.json").write_text(json.dumps(self.scope), encoding="utf-8")
         result = self.cli("apply", "demo", "--at", "0", "--plan", "--reference",
-                          "references/", "--reference", "attachments/extra.pdf",
+                          "references/paper.md", "--reference", "attachments/extra.pdf",
                           "--input", "scope.json")
         self.assertEqual(result["rev"], 3)
         self.assertEqual(result["references"], ["S01@1", "S02@1"])

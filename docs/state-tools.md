@@ -29,16 +29,32 @@ python3 -B tools/harness.py formal --project demo --file proofs/thm.lean
 
 ## 文献输入
 
-`--reference` 用于登记本地来源，不限制[公开检索范围](novelty-review.md)。协调器在项目初始化并核对检查点后，向单个 `scope` 事件追加可重复的 `--reference` 参数。没有文献时省略。以下命令替代下节的首次 `scope` 提交。假设新项目 rev 为 0，文献目录和另一个附件均已存在，`scope.json` 为下节所示的单个研究范围事件，内容应按用户实际要求填写。
+### 发现和筛选
+
+在仓库根目录执行命令。`references/` 相对于当前工作目录，`--root` 只指定研究项目父目录。下列命令按场景选用，两个初始化示例不能对同名项目重复执行。
+
+| 场景 | 命令 | 检查结果 |
+|---|---|---|
+| 默认新建 | `python3 -B tools/harness.py init demo` | 检查默认目录第一层。目录不存在或为空时省略 `reference_discovery` |
+| 用户排除默认目录 | `python3 -B tools/harness.py init demo --no-default-references` | 不访问默认目录，仍可单独登记允许的附件 |
+| 只查看当前候选 | `python3 -B tools/harness.py references` | 直接返回清单，不创建或更新项目。用户排除目录时不要运行 |
+
+`reference_discovery` 仅供协调器查看。工具按文件类型和内容摘要初筛，`candidates` 是候选路径，`duplicates` 将重复路径映射到首份文件，`skipped` 列出跳过项。候选清单不写入项目日志，发现后仍为 `rev=0`。文件通过初检不代表已读懂正文。
+
+宿主协调器按[选题规范](topic-selection.md)阅读并判断相关性，合并附件，在单个 `scope` 事件中逐个传入选中的文件。没有相关文献时省略 `--reference`。直接传入目录会尝试登记其中所有支持的文件，跳过了相关性筛选。公开检索与独立查新继续按[查新规范](novelty-review.md)执行。
+
+### 登记与复核
+
+以下命令替代下节的首次 `scope` 提交。假设新项目 rev 为 0，筛选出的文献和另一个附件均已存在，`scope.json` 为下节所示的单个研究范围事件，内容应按用户实际要求填写。
 
 ```sh
-python3 -B tools/harness.py apply demo --at 0 --plan --reference references/ --reference attachments/extra.pdf --input scope.json
+python3 -B tools/harness.py apply demo --at 0 --plan --reference references/paper.md --reference attachments/extra.pdf --input scope.json
 ```
 
 - 后续步骤按返回的 rev 和实际来源编号调整，避免重复登记或套用下节示例编号。
 - 路径相对于当前工作目录。附件若不在工作区，先将用户允许使用的原件保存到 `references/` 下单独的子目录，显式指定文件。仅能看到文本时可保存准确标注范围的文本摘录，不能冒充原件。不可访问时说明缺失，不伪造导入。
-- 每个目录只读取第一层普通文件。支持快照格式 `.pdf .docx .tex .bib .md .txt .html .htm .epub .rtf`。隐藏文件、链接、子目录、不支持的扩展名等列入 `skipped`。指定项不可用、目录没有可登记文献或证据校验失败时不提交。工具校验文件和摘要，正文解析、OCR 与题录追踪由宿主完成。
-- 按 SHA-256 复用有效 S 来源，只有撤回记录的相同内容不会自动重新登记，新文献复制到项目 `sources/`，逐份登记 S 后写入 `scope.references`。返回 `references`、`skipped` 和最新 rev，勿假定只增加一次。导入在项目内用硬链接发布已校验的临时副本，文件系统需支持硬链接。恢复时无需外部原件。修改外部原件不会同步更新快照，重新登记变更内容会使用新来源编号。若仅引用已登记来源，可在 `scope` 中直接给出非空的 `references` 编号数组，不能与参数同时使用。
+- 每个目录只读取第一层普通文件。支持快照格式 `.pdf .docx .tex .bib .md .txt .html .htm .epub .rtf`。隐藏文件、链接、子目录、不支持的扩展名等列入 `skipped`。显式导入时，指定项不可用、目录没有可登记文献或证据校验失败时不提交。工具校验文件和摘要，正文解析、OCR 与题录追踪由宿主完成。
+- 按 SHA-256 复用有效 S 来源，只有撤回记录的相同内容不会自动重新登记，新文献复制到项目 `sources/`，逐份登记 S 后写入 `scope.references`。登记回执的 `references` 是来源编号，`skipped` 仅涵盖本次显式导入。示例中若两份文件内容不同且均为新来源，两个 S 事件与一个 `scope` 事件使 rev 从 0 变为 3。导入在项目内用硬链接发布已校验的临时副本，文件系统需支持硬链接。恢复时无需外部原件。修改外部原件不会同步更新快照，重新登记变更内容会使用新来源编号。若仅引用已登记来源，可在 `scope` 中直接给出非空的 `references` 编号数组，不能与参数同时使用。
 - 选题、摘要、研究、单稿验证、反例、横向及查新任务包提供有效来源编号到路径的映射，撤回项单列 `withdrawn_references`。遇到失效基线时应检查依赖并重新评估。仓库根目录的 `references/` 和 `runs/` 已加入 Git 忽略规则。自定义目录（包括示例中的 `attachments/`）和 `scope.json` 未自动忽略，勿提交私人文献或未公开研究要求。
 
 ## 选题、全自动签发与结算
