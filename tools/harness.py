@@ -22,6 +22,7 @@ from checks import (
     lattice,
     novelty,
     rank,
+    screen_routes,
     require,
     unique,
 )
@@ -307,7 +308,7 @@ def render(j, s):
     return "\n".join(lines) + "\n"
 
 
-def execute(base, name, command, at=None, actions=None):
+def execute(base, name, command, at=None, actions=None, *, with_plan=False):
     root = project(base, name)
     writing = command in ("apply", "sync")
     with locked(root, writing):
@@ -338,6 +339,9 @@ def execute(base, name, command, at=None, actions=None):
                     j["tip"] = checksum(record)
                     j["events"].append(record)
                 require(not inspect(root, files), "写入期间证据发生变化")
+                if with_plan:
+                    # Compute before committing so a planning error cannot invite a duplicate write.
+                    dispatch = build_plan(s)
                 atomic(root / JOURNAL, encode(j) + "\n")
             # A crash between these two writes leaves a recoverable stale projection.
             if command == "sync" and view.exists() and not matches:
@@ -370,6 +374,9 @@ def execute(base, name, command, at=None, actions=None):
             result["next"] = "旧查新记录缺结构化路径，重用前请补查并升版"
         if issues:
             result.update(phase="暂停使用，需核查", next="修复一致性问题，禁止放行")
+        if command == "apply" and with_plan and not issues and not legacy:
+            dispatch.update(ok=True, rev=result["rev"], evidence=len(files))
+            return dispatch
         if command == "status":
             result["state"] = s
         return result
@@ -473,6 +480,7 @@ def main():
         "bound": bound,
         "lattice": lattice,
         "crypto": crypto,
+        "screen": screen_routes,
     }
     for cmd in (
         "init",
@@ -494,6 +502,8 @@ def main():
             p.add_argument("--at", type=int, required=True, help="预期检查点编号")
         if cmd == "apply" or cmd in validators:
             p.add_argument("--input", type=Path, help="默认由标准输入接收 JSON")
+        if cmd == "apply":
+            p.add_argument("--plan", action="store_true", help="成功后只返回同一版本的调度计划和证据数")
         if cmd == "pack":
             p.add_argument("--role", required=True, choices=sorted(ROLE_PROMPTS))
             p.add_argument("--round", dest="round_id")
@@ -515,7 +525,10 @@ def main():
         data = parse(args.input.read_text(encoding="utf-8") if args.input else sys.stdin.read())
         if cmd in validators:
             return validators[cmd](data)
-        return execute(base, args.name, cmd, args.at, data if isinstance(data, list) else [data])
+        return execute(
+            base, args.name, cmd, args.at, data if isinstance(data, list) else [data],
+            with_plan=args.plan,
+        )
     if cmd == "list":
         require(not base.is_symlink(), "不可使用链接目录")
         return {

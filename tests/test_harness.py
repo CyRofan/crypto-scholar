@@ -461,6 +461,55 @@ class Checks(unittest.TestCase):
         with self.assertRaises(ValueError):
             crypto({"mode": "unknown"})
 
+    def test_screen_distinguishes_models_and_reuses_probes(self):
+        probe = dict(mode="game_sweep",
+                     games=[dict({"from": "A"}, to="B", kind="statistical", delta="2^-90")],
+                     cases=[dict(id="128", substitutions={}, target_bits=128)])
+        a = dict(id="A", goal="G01", model="ROM", assumptions="PRF",
+                 method="hybrid", test="loss", probe=probe)
+        result = harness.screen_routes({"routes": [
+            a, dict(a, id="B"), dict(a, id="C", model="QROM"),
+            dict(a, id="D", probe=dict(probe, cases=[dict(id="80", substitutions={}, target_bits=80)])),
+        ]})
+        self.assertEqual(result["distinct_probes"], 2)
+        rows = result["routes"]
+        self.assertEqual(rows["B"], {"action": "merge", "into": "A"})
+        self.assertEqual(rows["C"], {"action": "inspect", "probe_owner": "A"})
+        self.assertEqual(rows["D"]["action"], "explore")
+        with self.assertRaises(ValueError):
+            harness.screen_routes({"routes": [a, a]})
+
+    def test_game_sweep(self):
+        games = [{"from": "G0", "to": "G1", "kind": "statistical", "delta": "q / 2^128"}]
+        cases = [
+            {"id": name, "substitutions": subs, "target_bits": 128}
+            for name, subs in (("equal", {"q": 1}), ("near", {"q": 1.000001}),
+                               ("trivial", {"q": "2^128"}), ("missing", {}))
+        ]
+        req = dict(mode="game_sweep", games=games, cases=cases)
+        result = crypto(req)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["cases"]["trivial"]["vacuous"])
+        self.assertNotIn("hops", result)
+        for case in cases:
+            row = result["cases"][case["id"]]
+            self.assertEqual(row["ok"], case["id"] == "equal")
+            single = crypto(dict(mode="game_hop", games=games, target_bits=128,
+                                 substitutions=case["substitutions"]))
+            self.assertEqual(row, {k: single[k] for k in row})
+        self.assertTrue(crypto(dict(req, cases=cases[:1]))["ok"])
+        for invalid in ([], cases * 2, [{}]):
+            with self.assertRaises(ValueError):
+                crypto(dict(req, cases=invalid))
+
+    def test_renyi_does_not_round_before_composition(self):
+        chain = [{"from": "G0", "to": "G1", "kind": "renyi",
+                  "renyi_order": 2, "renyi_log2": 0.0000004}]
+        result = crypto(dict(mode="game_hop", games=chain, final_advantage="2^-256",
+                             target_bits=128))
+        self.assertFalse(result["ok"])
+        self.assertGreater(result["concrete_advantage"], 2 ** -128)
+
     def test_crypto_renyi_and_game_hop(self):
         # Rényi divergence with Gaussian shift optimum and security-bit degradation.
         r_ok = crypto(
@@ -901,6 +950,34 @@ class Project(unittest.TestCase):
         self.assertEqual(self.read()["total"], 5)
         self.assertEqual(self.read()["state"]["questions"]["Q01"]["round"], "R005")
 
+    def test_conditional_roles_and_dependency_order(self):
+        self.select()
+        def roles():
+            return [t["role"] for t in harness.plan(self.base, self.name)["tasks"]]
+        self.assertEqual(roles(), ["coordinator"])
+        self.sources()
+        self.assertEqual(roles(), ["summarizer"])
+        self.register_source("S02@1", "unrelated.md")
+        self.commit({"op": "begin", "routes": {"A": "C01@1"}})
+        self.reject(dict(step("A.draft"), deps=["L00@1"]))
+        self.commit(dict(step("A.draft"), deps=["L03@2"]))
+        for role in ("proof", "adversary", "cross"):
+            packet = harness.pack(self.base, self.name, role, route="A")
+            self.assertEqual(packet["context"]["dependency_files"],
+                             {"L03@2": "lemma.md", "S01@1": "source.md"})
+            self.assertIn("unrelated.md", packet["allowed_files"])
+        self.commit(step("A.proof"), step("A.adversary"), step("cross"))
+        self.assertEqual(roles(), ["ledger", "novelty"])
+        self.commit({"op": "close", "file": "closed.md", "progress": True})
+        self.reject(dict(self.claim(), deps=[]))
+        self.commit(self.claim())
+        self.assertTrue(self.read("verify")["ok"])
+        self.commit({"op": "withdraw", "id": "S01@1", "reason": "更正"})
+        packet = harness.pack(self.base, self.name, "proof", round_id="R001", route="A")
+        self.assertEqual(packet["context"]["withdrawn_deps"], ["L03@2"])
+        self.assertNotIn("lemma.md", packet["allowed_files"])
+        self.assertIn("withdrawn", self.read()["state"]["nodes"]["C01@1"])
+
     def test_three_rounds_and_stall(self):
         self.select()
         self.one_round(1, False)
@@ -1058,6 +1135,14 @@ class Project(unittest.TestCase):
             run("apply", self.name, "--at", "0", data='{"op":"note","text":"进度"}').returncode, 0
         )
         self.assertEqual(json.loads(run("verify", self.name).stdout)["rev"], 1)
+
+        data = '{"op":"note","text":"SECRET"}'
+        receipt = json.loads(run("apply", self.name, "--at", "1", "--plan", data=data).stdout)
+        self.assertEqual(receipt.pop("evidence"), 0)
+        self.assertEqual(receipt, harness.plan(self.base, self.name))
+        self.assertNotIn("SECRET", str(receipt))
+        self.assertEqual(run("apply", self.name, "--at", "1", "--plan", data=data).returncode, 2)
+        self.assertEqual(self.read()["rev"], 2)
 
     def test_two_writers_and_read_only_checks(self):
         cmd = [
@@ -1950,6 +2035,13 @@ class Project(unittest.TestCase):
         self.assertEqual(st["max_revisions"], 5)
         self.assertEqual(st["remaining"], 12)
 
+        self.assertEqual(harness.plan(self.base, self.name)["suggested_routes"], ["A"])
+        simulated = st["state"]
+        simulated["stalled"] = 5
+        widened = harness.build_plan(simulated)
+        self.assertEqual(widened["suggested_routes"], list("ABCD"))
+        self.assertEqual(widened["tasks"][0]["role"], "advisor")
+
         # 3. Subgoal DAG creation & validation (verified requires L/C/X evidence).
         self.commit(
             {"op": "subgoal", "id": "G01", "title": "单查询重编程引理", "status": "open"},
@@ -2034,6 +2126,11 @@ class Project(unittest.TestCase):
         self.assertEqual(pl_settle["stage"], "round_settle")
         self.assertIn("ledger", [t["role"] for t in pl_settle["tasks"]])
         self.assertIn("novelty", [t["role"] for t in pl_settle["tasks"]])
+        self.assertIn("advisor", [t["role"] for t in pl_settle["tasks"]])
+        diagnosis = harness.pack(self.base, self.name, "advisor")
+        self.assertIn("r1-B.proof.md", diagnosis["allowed_files"])
+        self.assertIn("p-b", diagnosis["excluded_contexts"])
+        self.assertFalse(diagnosis["context"]["recent_rounds"][-1]["steps"]["B.proof"])
         p_ledger = harness.pack(self.base, self.name, "ledger")
         self.assertTrue(p_ledger["ok"])
         self.assertIn("r1-A.draft.md", p_ledger["allowed_files"])
@@ -2197,6 +2294,8 @@ class Project(unittest.TestCase):
                 # Writer pack on revision automatically includes prior referee reports.
                 p_writer_rev = harness.pack(self.base, self.name, "writer")
                 self.assertTrue(p_writer_rev["context"]["prior_reviews"])
+                self.assertEqual(p_writer_rev["context"]["revision_base"]["id"], f"M01@{rev_i}")
+                self.assertIn(f"paper/v{rev_i}/main.tex", p_writer_rev["allowed_files"])
 
         # Final audit stage & CLI plan + formal smoke checks.
         pl_final = harness.plan(self.base, self.name)

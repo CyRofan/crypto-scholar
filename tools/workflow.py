@@ -295,6 +295,8 @@ def register(s, a, seal, *, replay=False):
             not a["performance"] or any(k.startswith("X") for k in deps), "性能主张缺少已复现的实验"
         )
         deps = deps + audit["sources"]
+        declared = steps[route + ".draft"].get("deps", [])
+        require(set(declared) <= set(deps), "主张缺少草稿声明的依赖，请核查版本或重审")
         a = dict(a, topic=r["topic"])
     publish_node(s, key, deps, a)
 
@@ -307,7 +309,9 @@ def step(s, a, seal):
     require(label in expected_steps(r) and label not in steps, "不属于本轮或已完成")
     draft = label.endswith(".draft")
     if draft:
-        fields(a, "op step file context", "status")
+        fields(a, "op step file context", "status deps")
+        if "deps" in a:
+            valid(s, strings(a["deps"], "deps", 1), "SLX")
         if "status" in a:
             require(
                 a["status"] in ("candidate", "dead_end"), "draft status 限 candidate 或 dead_end"
@@ -1064,6 +1068,19 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
         }
         return packet
 
+    def prioritize(drafts):
+        # A reading order, never an access restriction or an assertion of completeness.
+        if not all(d.get("deps") for d in drafts):
+            return
+        seeds = {k for d in drafts for k in d["deps"]}
+        missing = sorted(k for k in seeds if s["nodes"][k].get("withdrawn"))
+        packet["context"]["dependency_files"] = {
+            k: s["nodes"][k]["file"] for k in _closure_deps(s, seeds)
+            if k[0] in "SLX" and s["nodes"][k]["file"] in packet["allowed_files"]
+        }
+        if missing:
+            packet["context"]["withdrawn_deps"] = missing
+
     if role in ("proof", "adversary"):
         r = _resolve_round(s, round_id)
         require(route in r["routes"], f"{role} 须指定有效 --route")
@@ -1087,6 +1104,7 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
             "allowed_deps": [k for k, _ in _active_nodes(s, "SLX")],
             "verifier_directives": list(s["directives"]["verifier"]),
         }
+        prioritize([draft])
         return packet
 
     if role == "cross":
@@ -1118,6 +1136,7 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
             "allowed_deps": [k for k, _ in _active_nodes(s, "SLX")],
             "verifier_directives": list(s["directives"]["verifier"]),
         }
+        prioritize([r["steps"][rt + ".draft"] for rt in candidates])
         return packet
 
     if role == "ledger":
@@ -1223,6 +1242,16 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
             for _, old in sorted(s["rounds"].items())
             if old["topic"] == topic_id
         ][-3:]
+        active = s["active"]
+        if active and set(active["steps"]) == set(expected_steps(active)):
+            # Only after technical review. No unfinished parallel drafts or coordinator notes.
+            past.append(active)
+            for item in active["steps"].values():
+                add_file(item["file"])
+            packet["excluded_contexts"] = sorted({v["context"] for v in active["steps"].values()})
+        if not active:
+            for _, node in _active_nodes(s, "C", topic=topic_id):
+                add_file(node["file"])
         rounds_view = []
         for old in past:
             add_file(old.get("summary"))
@@ -1307,6 +1336,16 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
         for dep in dep_ids:
             add_file(s["nodes"][dep].get("file"))
         prior_reviews = []
+        # Dict insertion order follows event replay, unlike lexical manuscript IDs.
+        previous = None
+        if s["revisions"]:
+            for mid, node in reversed(s["nodes"].items()):
+                if mid.startswith("M"):
+                    if (not node.get("withdrawn") and node.get("reviews")
+                            and set(node["deps"]) == set(claims)):
+                        previous = {"id": mid, "source": node["source"]}
+                        add_file(node["source"])
+                    break
         for mid, mnode in _active_nodes(s, "M"):
             if set(mnode.get("deps", [])) & set(claims) and mnode.get("reviews"):
                 for rrole, rev in sorted(mnode["reviews"].items()):
@@ -1330,6 +1369,7 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
             "revisions_used": s["revisions"],
             "max_revisions": s["config"]["max_revisions"],
             "prior_reviews": prior_reviews,
+            "revision_base": previous,
         }
         return packet
 
@@ -1616,18 +1656,21 @@ def build_plan(s):
                         "next_event": f"close -> register {r['routes'][rt]}",
                     }
                 )
-            settle_tasks.append(
-                {
-                    "role": "advisor",
-                    "pack_cmd": pack_cmd("advisor"),
-                    "next_event": "close (含 failure_modes / prover_directives / verifier_directives)",
-                }
-            )
+            # The ledger always salvages intermediate results. Escalate process
+            # diagnosis when technical review found trouble or the project is stuck.
+            if len(passing) != len(r["routes"]) or unresolved(s) or s["stalled"]:
+                settle_tasks.append(
+                    {
+                        "role": "advisor",
+                        "pack_cmd": pack_cmd("advisor"),
+                        "next_event": "close (含 failure_modes / prover_directives / verifier_directives)",
+                    }
+                )
             base.update(
                 stage="round_settle",
                 autonomous_continue=True,
                 parallelizable=len(settle_tasks) > 1,
-                reason=f"轮次 {rid} 全部验证步骤已完成，进行引理抢救、通过路线查新、顾问过程诊断后结算 close",
+                reason=f"轮次 {rid} 全部验证步骤已完成，按任务表完成引理抢救、查新与必要诊断，汇齐后一次结算 close",
                 tasks=settle_tasks,
             )
             return base
@@ -1674,6 +1717,9 @@ def build_plan(s):
             return base
 
         tasks = []
+        # Advice only. The coordinator still chooses distinct routes before begin.
+        width = min(cfg["max_routes"], 1 + int(len(open_subgoals) > 1) + s["stalled"])
+        base["suggested_routes"] = list(ROUTE_POOL[:width])
         if s["stalled"] >= 2:
             tasks.append(
                 {
@@ -1682,18 +1728,29 @@ def build_plan(s):
                     "next_event": "提供 diagnosis 与可区分检验 test（连续无进展 >= 2 轮必填），否则评估是否终止或 reselect",
                 }
             )
-        tasks.append(
-            {
+        # With no history to distil, a single researcher already receives the
+        # topic, goal, sources and constraints in its own isolated packet.
+        cold_start = (
+            width == 1 and not s["total"] and not unresolved(s)
+            and not _active_nodes(s, "LXCD") and not any(s["directives"].values())
+            and not any(g["status"] != "open" for g in s["subgoals"].values())
+        )
+        if cold_start:
+            tasks.append({
+                "role": "coordinator",
+                "next_event": "无历史且仅 A 时直接 begin；若扩为多路则先逐路独立生成简报",
+            })
+        else:
+            tasks.append({
                 "role": "summarizer",
                 "route": "A",
                 "pack_cmd": pack_cmd("summarizer", route="A"),
                 "next_event": "为每条计划路线独立生成简报后调用 begin（含 briefs）",
-            }
-        )
+            })
         base.update(
             stage="plan_next_round",
             autonomous_continue=True,
-            reason=f"剩余轮次额度 {remaining}/{cfg['max_rounds']}（最多 {cfg['max_routes']} 路线并行），规划下一轮差异化路线与独立简报后 begin",
+            reason=f"剩余轮次额度 {remaining}/{cfg['max_rounds']}（最多 {cfg['max_routes']} 路线并行），先去重并检查参数，再按任务表准备 begin",
             tasks=tasks,
         )
         return base

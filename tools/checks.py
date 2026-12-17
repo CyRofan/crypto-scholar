@@ -1197,11 +1197,13 @@ def crypto(request):
             out["gaussian_shift_optimum"] = optimal_hint
         return out
 
+    if mode == "game_sweep":
+        return _check_game_sweep(request)
     if mode == "game_hop":
         return _check_game_hop(request)
 
     raise ValueError(
-        f"未知 crypto 模式 {mode}，可选 field_group、birthday、soundness、renyi、game_hop"
+        f"未知 crypto 模式 {mode}，可选 field_group、birthday、soundness、renyi、game_hop、game_sweep"
     )
 
 
@@ -1298,6 +1300,76 @@ GAME_HOP_KINDS = (
     "renyi",
     "qrom_o2h",
 )
+
+
+def screen_routes(request):
+    """Group identical work orders and run each shared numerical probe once."""
+    fields(request, "routes")
+    routes = request["routes"]
+    require(isinstance(routes, list) and 1 <= len(routes) <= 4, "需要 1–4 个拟议任务")
+    seen = {}
+    probes = {}
+    results = {}
+    for route in routes:
+        fields(route, "id goal model assumptions method test", "probe")
+        label = string(route["id"], "id")
+        require(label not in results, f"任务编号重复 {label}")
+        for key in ("goal", "model", "assumptions", "method", "test"):
+            string(route[key], key)
+        signature = json.dumps({k: v for k, v in route.items() if k != "id"},
+                               sort_keys=True, allow_nan=False)
+        if signature in seen:
+            results[label] = {"action": "merge", "into": seen[signature]}
+            continue
+        seen[signature] = label
+        row = results[label] = {"action": "explore"}
+        if "probe" not in route:
+            continue
+        probe = route["probe"]
+        require(isinstance(probe, dict) and probe.get("mode") == "game_sweep",
+                "probe 需要 game_sweep 输入")
+        fingerprint = json.dumps(probe, sort_keys=True, allow_nan=False)
+        if fingerprint not in probes:
+            report = crypto(probe)
+            failed = {k: case["issues"] for k, case in report["cases"].items() if not case["ok"]}
+            probes[fingerprint] = (label, failed)
+        owner, failures = probes[fingerprint]
+        row["probe_owner"] = owner
+        if failures:
+            row["action"] = "inspect"
+            if owner == label:
+                row["failed_cases"] = failures
+    return {"routes": results, "distinct_probes": len(probes),
+            "scope": "仅合并字段完全相同的工作。inspect 需复核界与模型，不能据此否定命题或代替独立验证。"}
+
+
+def _check_game_sweep(request):
+    """Screen a shared game chain without repeating hop traces in every row."""
+    fields(request, "mode games cases", "final_advantage resources")
+    cases = request["cases"]
+    require(isinstance(cases, list) and 1 <= len(cases) <= 256, "cases 须含 1–256 组参数")
+    shared = {k: v for k, v in request.items() if k not in ("mode", "cases")}
+    rows = {}
+    for case in cases:
+        fields(case, "id substitutions target_bits")
+        label = string(case["id"], "case.id")
+        require(label not in rows, f"重复参数组 {label}")
+        try:
+            check = _check_game_hop(dict(
+                shared, mode="game_hop", substitutions=case["substitutions"],
+                target_bits=case["target_bits"],
+            ))
+        except (ValueError, OverflowError) as exc:
+            raise ValueError(f"{label}: {exc}") from exc
+        rows[label] = {k: check[k] for k in (
+            "ok", "issues", "target_bits", "concrete_advantage",
+            "concrete_advantage_log2", "vacuous",
+        ) if k in check}
+    result = {k: check[k] for k in (
+        "start_game", "end_game", "hop_count", "assumptions", "resources", "scope",
+    ) if k in check}
+    result.update(mode="game_sweep", cases=rows, ok=all(row["ok"] for row in rows.values()))
+    return result
 
 
 def _check_game_hop(request):
@@ -1421,7 +1493,7 @@ def _check_game_hop(request):
                 mode="renyi",
                 renyi_order=alpha,
                 samples=samples,
-                total_log2_div=round(total_log2_r, 6),
+                total_log2_div=total_log2_r,
                 symbolic=f"(P({dst}) * 2^{round(total_log2_r, 4)})^(({round(alpha - 1.0, 4)})/{round(alpha, 4)})",
             )
         parsed_hops.append(entry)
@@ -1480,9 +1552,9 @@ def _check_game_hop(request):
         if "target_bits" in request:
             tbits = _pos_float(request["target_bits"], "target_bits")
             out["target_bits"] = tbits
-            if conc_log2 is not None and conc_log2 > -tbits:
+            if conc_val > 2.0 ** (-tbits):
                 issues.append(
-                    f"具体优势上界 2^({conc_log2}) 超过目标安全界 2^(-{tbits})"
+                    f"具体优势上界 {conc_val!r} 超过目标安全界 2^(-{tbits})"
                 )
     elif "target_bits" in request:
         out["target_bits"] = _pos_float(request["target_bits"], "target_bits")

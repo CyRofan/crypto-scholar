@@ -4,7 +4,7 @@
 
 ## 先检查，再写入
 
-已有项目先执行以下只读命令。把 `demo` 换成 `list` 返回的项目名。
+已有项目先用前四条命令核对状态。后三条分别需要已提交的 A 路线草稿、已登记的稿件和实际存在的形式化文件，按阶段选用。把 `demo` 换成 `list` 返回的项目名。
 
 ```sh
 python3 -B tools/harness.py list
@@ -18,7 +18,8 @@ python3 -B tools/harness.py formal --project demo --file proofs/thm.lean
 
 新建时才运行 `python3 -B tools/harness.py init demo`。成功时 `phase` 为“发现”，`rev=0`。已有目录不会被覆盖。
 
-- 项目名只传 `demo`，对应 `runs/demo/`。首字符用字母、数字或下划线，可含中文、点和连字符，最长 96 个字符，末尾不能是点。指定其他父目录时把 `--root 父目录` 放在子命令之前，每次保持一致。旧的纯 Markdown 项目需先核对原始证据，不能直接当作已登记项目。
+- 项目名只传 `demo`，对应 `runs/demo/`。首字符用字母、数字或下划线，可含中文、点和连字符，最长 96 个字符，末尾不能是点。指定其他父目录时把 `--root 父目录` 放在子命令之前，每次保持一致。计划中的 `pack_cmd` 和审计命令按默认目录生成，使用自定义父目录时执行前也要补上 `--root`。旧的纯 Markdown 项目需先核对原始证据，不能直接当作已登记项目。
+- 连续推进时给原 `apply` 命令追加 `--plan`，成功后仅返回同一写锁内的下一步计划与 `evidence` 数量，省去一次独立查询。旧查新记录缺项时返回含 `legacy_coverage` 的原回执，写入已完成，先核查再继续。保持恢复、结束及异常时的独立检查。
 - `verify` 只读重放日志，检查事件、依赖、文件 SHA-256 与 STATE 视图。`ok=true` 表示记录一致。`status` 还返回完整状态。`plan` 返回机器可读的下一步确定性调度计划（含 `stage`、`autonomous_continue`、`human_input_required`、`parallelizable` 和具体 `pack` 命令），供全自动闭环连续推进。
 - `verify` 和 `status` 含交接备注，盲审时仅由协调器检查，再通过只读命令 `pack demo --role <角色> [--round R001] [--route A] [--target 编号] [--referee-role correctness|novelty|fit]` 按角色白名单生成隔离任务包。`pack` 先验项目完整性，返回 `prompt`、`scope`、`domain_guides`、`recommended_tools`、`allowed_files`、`excluded_contexts` 与 `context`（自动按角色注入 `subgoals`、`prover_directives` / `verifier_directives` 与单路线 `brief_file`，隐藏 `note`、兄弟路线未验证简报/草稿及其他审稿意见）。可选角色（共 15 个）：`scout`、`summarizer`、`researcher`、`experimenter`、`proof`、`adversary`、`cross`、`ledger`、`novelty`、`advisor`、`lemma`、`venue`、`writer`、`referee`、`auditor`。
 - `apply demo --at N` 从标准输入或 `--input 路径` 读取单个 JSON 对象或非空数组。N 是刚读到的 rev。整批校验通过才写日志，每个事件使 rev 增加 1。成功后以返回的 rev 为准。不要编造用户选择、补证或继续授权。
@@ -56,6 +57,7 @@ JSON
 
 - 选中 `unknown` 课题时在 `select` 中附 `"question":"Q01"` 自动登记，勿再 `issue`。
 - `begin` 的 `routes` 须为 `A..D`（受 `max_routes` 限制）的非空前缀，例如 `{"A":...}`、`{"A":...,"B":...}`、`{"A":...,"B":...,"C":...}` 或 4 条并行路线。可选附带 `briefs` 冻结由独立历史摘要员生成的各路线简报（不同路线不能共用同一简报文件）。
+- 草稿步骤可附 `deps`，填写非空的有效 S/L/X 版本列表。登记 C 时，主张的直接依赖与查新来源合起来须覆盖这份列表。审核包的阅读顺序见[轮次协议](research-rounds.md)。
 - 某条路线在 `draft` 阶段确认走不通时，可附 `"status":"dead_end"` 跳过该路线的 `proof` 与 `adversary` 而不中断兄弟路线；全部路线均为 `dead_end` 时无需 `cross`，可直接 `close`。`cross` 支持按候选路线逐条给出 `"verdicts":{"A":true,"B":false}`（或全部相同时简写 `"pass":true/false`）。
 
 ```jsonl
@@ -112,6 +114,18 @@ JSON
 | 重新选题 | `{"op":"reselect","reason":"核心已被覆盖"}`，返回发现阶段并等待用户重选 |
 | 终止 | `{"op":"end","reason":"实际原因"}`，终止后仅允许撤回旧节点 |
 
+## 路线预检
+
+在签发多条探索路线前运行 `screen`。输入由协调器按已有提案整理，未形成游戏链时省略 `probe`。最多四条，编号仅用于本次比较。
+
+```sh
+python3 -B tools/harness.py screen <<'JSON'
+{"routes":[{"id":"A","goal":"G01","model":"ROM","assumptions":"PRF","method":"hybrid","test":"检查查询损失"},{"id":"B","goal":"G01","model":"QROM","assumptions":"PRF","method":"hybrid","test":"检查查询损失"}]}
+JSON
+```
+
+`explore` 可进入规划，`merge` 指向字段完全相同的首项，`inspect` 要求先检查参数问题。可附完整的 `probe` 对象，格式同下方 `game_sweep`。共用预检时按 `probe_owner` 读取首项中的失败原因。命令成功仅表示比较完成。协调器核实后按 A 起连续编号签发，勿将独立审查任务传入此命令。
+
 ## 只读确定性验证命令
 
 ### 1. 归约系数与资源预算（`bound`）
@@ -127,7 +141,7 @@ JSON
 
 ### 2. 跨方向密码学参数、Rényi 散度与游戏跳转审计（`crypto`）
 
-`crypto` 支持 5 种模式：`field_group`、`birthday`、`soundness`、`renyi` 和 `game_hop`。
+`crypto` 支持 6 种模式，含 `field_group`、`birthday`、`soundness`、`renyi`、`game_hop` 和 `game_sweep`。
 
 ```sh
 python3 -B tools/harness.py crypto <<'JSON'
@@ -147,8 +161,18 @@ python3 -B tools/harness.py crypto <<'JSON'
 JSON
 ```
 
-- `renyi` 精确计算 $P(E) \le (Q(E) \cdot R_\alpha^Q)^{(\alpha-1)/\alpha}$ 的有效安全比特与损耗；给定 `gaussian_shift` 时还会自动给出最优阶 $\alpha^*$ 与最高有效安全比特参考。
+- `renyi` 用浮点数估算 $P(E) \le (Q(E) \cdot R_\alpha^Q)^{(\alpha-1)/\alpha}$ 的有效安全比特与损耗；给定 `gaussian_shift` 时还会自动给出最优阶 $\alpha^*$ 与最高有效安全比特参考。
 - `game_hop` 校验游戏链连续性（防断裂与循环）、各类型必填依据（`bad_event`、`assumption`、`qrom_o2h` 平方根损失、`renyi` 阶数 $> 1$），自尾向首逆向合成符号与具体优势，**自动检测具体代入是否退化为平凡上界（`vacuous: true` 即优势 $\ge 1$）**，并同步核验资源预算。
+
+多组参数共用一条链时用 `game_sweep`。共享 `games`、可选的 `resources` 与 `final_advantage`。每组独立给出唯一编号、完整代入和目标位数，最多 256 组。
+
+```sh
+python3 -B tools/harness.py crypto <<'JSON'
+{"mode":"game_sweep","games":[{"from":"G0","to":"G1","kind":"statistical","delta":"q^2 / 2^256"}],"cases":[{"id":"base","substitutions":{"q":"2^32"},"target_bits":128},{"id":"edge","substitutions":{"q":"2^64"},"target_bits":128}]}
+JSON
+```
+
+任何一组缺代入、超预算、超目标或平凡化，整体退出码为 1，保留各组判断。格式错误退出码为 2。资源预算沿用符号系数比较。结果采用浮点近似，极端指数可能上下溢，临界值须用精确算术独立复核。逐跳明细用单组 `game_hop`。超目标只说明该界不足以支持声明。
 
 ### 3. 格密码参数与精确卷积（`lattice`）
 
