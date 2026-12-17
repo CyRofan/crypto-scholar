@@ -2,10 +2,12 @@
 
 ## 开始
 
-1. 在 Codex Desktop 或 Antigravity Desktop 打开项目目录，选择桌面端已提供的模型。运行环境需要能读取本地材料。联网和计算按具体任务启用。
-2. 使用[首页](../README.md)的启动语。让模型复述工作目录、可用检索、文件写入与独立上下文能力。项目状态工具需要 Python 3.9 或更高版本，选题无需预装 Lean 或 LaTeX。
-3. 检查返回的候选表和排除记录。回复课题编号确认后开始研究。无需自己运行模型命令。Python、Lean、LaTeX 仅用于本地计算、证明或排版。
-4. 中断时要求保存 STATE 和证据目录。切换另一桌面端时关闭原端的写入任务，打开同一目录，按恢复提示继续。
+按[首页快速开始](../README.md)打开完整项目，选择当前桌面模型，先用只读算例检查工具调用。正式选题需要读取文献、运行 Python 并写入项目。Lean 和 LaTeX 分别在需要形式化验证和排版时使用。
+
+| 当前入口 | 使用方式 |
+|---|---|
+| [主控](../.agents/skills/crypto-scholar/SKILL.md) | 启动、确认选题或继续研究 |
+| [只读复核](../.agents/skills/crypto-verify/SKILL.md) | 查看记录、检查归约或独立审查，不创建项目 |
 
 ## 独立验证
 
@@ -19,7 +21,7 @@
 不得修改原稿、批准自己的工作或代替协调器更新状态。只返回报告。
 ```
 
-拿到报告后回原会话说明“合并这份独立报告，请核对命题和版本，继续原批次”。若会话继承情况无法确认，保留为自检材料。
+隔离审查时只交付任务包。`verify` 也可能返回交接备注，`status` 和 `STATE.md` 还可能包含其他评审意见，均由协调器留存。将报告交回原会话时，先核对版本和隔离情况，无法确认独立性的报告只计自检。
 
 ## 常见限制
 
@@ -33,8 +35,10 @@
 
 ## 两端使用同一项目
 
-[Codex Skills](https://learn.chatgpt.com/docs/build-skills) 与 [Antigravity Skills](https://antigravity.google/docs/skills/) 都支持项目级 `.agents/skills/`。本项目提供 `crypto-harness` 和 `crypto-verify`。打开包含 docs、prompts、tools、templates 和隐藏目录 .agents 的项目根目录，勿只复制技能子目录。无需在两个客户端之间传递密钥。
+升级到 CryptoScholar 后，确认桌面端实际打开的是 `crypto-scholar` 根目录。若旧会话仍显示改名前的目录，先重新选择工作区。历史提示中的主控技能改用 `crypto-scholar`，不要改写冻结的文档或重建项目。
 
-若旧会话没有发现新技能，重新打开工作区并新建会话。也可以直接说“读取 .agents/skills/crypto-harness/SKILL.md 并按其中协议执行”。只读验证用 .agents/skills/crypto-verify/SKILL.md。只有客户端有权限访问本地文件与 Python 时才能落盘。
+[Codex Skills](https://learn.chatgpt.com/docs/build-skills) 与 [Antigravity Skills](https://antigravity.google/docs/skills/) 都支持项目级 `.agents/skills/`。本项目提供 `crypto-scholar` 和 `crypto-verify`。打开包含 docs、prompts、tools、templates 和隐藏目录 .agents 的项目根目录，勿只复制技能子目录。无需在两个客户端之间传递密钥。
 
-换端时先停止上一端的写入，在新端说“使用 crypto-harness 核对 demo 的状态，暂不推进”。检查用户决定、版本、未完步骤、疑点和剩余轮次。要继续时明确说“继续”。不会在桌面端关闭后自行运行。参阅[命令与恢复说明](state-tools.md)。
+若旧会话没有发现新技能，重新打开工作区并新建会话。也可以直接说“读取 .agents/skills/crypto-scholar/SKILL.md 并按其中协议执行”。只读验证用 .agents/skills/crypto-verify/SKILL.md。只有客户端有权限访问本地文件与 Python 时才能落盘。
+
+换端时先停止原端写入，在新端说“使用 crypto-verify 核对 demo 的状态，暂不推进”。核对[研究检查点](project-state.md)后，若要继续，明确指定主控技能与项目名。

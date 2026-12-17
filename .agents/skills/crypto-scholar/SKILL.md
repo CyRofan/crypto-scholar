@@ -1,6 +1,6 @@
 ---
-name: crypto-harness
-description: 在 Crypto-Harness 工作区发现格基公钥密码论文选题、按用户选择组织研究与独立复核、恢复项目和准备投稿稿件。用于启动、选择、继续、暂停及管理研究。单独查新、审稿或检查既有成果用 crypto-verify。
+name: crypto-scholar
+description: 在 CryptoScholar 工作区发现格基公钥密码论文选题、按用户选择组织研究与独立复核、恢复项目和准备投稿稿件。用于启动、选择、继续、暂停及管理研究。单独查新、审稿或检查既有成果用 crypto-verify。
 ---
 
 # 组织格基公钥密码研究

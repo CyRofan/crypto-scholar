@@ -9,9 +9,11 @@ python3 -B benchmarks/lattice-novelty-v1/score.py
 python3 -B -m unittest discover -s tests -v
 ```
 
-- `results/baseline` 与 `results/revised` 各保存回答和当时所用的查新提示词、规范快照。每个原始 JSON 对应一次独立上下文，未拼接最佳答案。所有组均使用相同的 crypto-verify 入口。评分脚本、题目和键分开存放。
+- `results/baseline` 与 `results/revised` 各保存回答和当时所用的查新提示词、规范快照。每份原始作答 JSON 对应一次独立上下文，未拼接最佳答案。所有组均使用相同的 crypto-verify 入口。评分脚本、题目和键分开存放。
 - `by_class` 中的二元组为命中数和该类题数。`covered/positives` 允许将直接结果与隐含推论互相混淆，仅判断有没有识别出已有覆盖。`false_cover/controls` 统计 N 被误判成 D、I、G。`exact_with_evidence` 还要求评分者确认必要证据。核对范围见[评分说明](rubric.md)和[逐题推导](rationale.md)。
 - 人工规则由本次协调模型按原文执行，`evidence-grades.json` 保存判定。程序不会自己确认文献的数学内容。复核时可直接对照原始回答。引用中有镜像和不同版本，页码偏移时按定理及命题内容对齐。不把附带陈述当作已核验的额外研究结论。
+
+原始[评分说明](rubric.md)中的 `protocol.md` 对应当前的 [blind-review.md](blind-review.md)。A、B 为主测，H 为留出，X 是后来单独冻结的扩展组。评分说明和快照均保留历史文本。
 
 ## 新一轮盲测
 

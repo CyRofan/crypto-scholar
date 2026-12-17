@@ -1,0 +1,4 @@
+interface:
+  display_name: "CryptoScholar"
+  short_description: "格基公钥密码科研选题、独立复核、项目续跑与论文投稿准备"
+  default_prompt: "使用 $crypto-scholar 启动格基公钥密码选题，给出候选后等待我选择。"
