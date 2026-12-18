@@ -4,6 +4,14 @@
 
 **当前写入 contract 12，兼容历史 contract 1–11。** 直接跳到[证明图与成本](#contract-12-证明图与成本)、[任务恢复与预演](#contract-11-任务恢复与事件预演)、[补件与缓存](#contract-10-缓存与任务补件)、[研究质检](#contract-7-研究质检)、[投稿与表格](#contract-8-投稿与表格)、[视觉检查](#contract-9-篇章与视觉检查)或[主张映射与补读](#contract-6-审计与补读)。版本标题标注功能引入时间，后续规则叠加生效。
 
+## 查看和恢复已有项目
+
+在仓库根目录运行 `python3 -B tools/harness.py list` 查找项目名。列表为空时，确认当前仓库和项目父目录。下文用 `demo` 代表已有项目。使用自定义父目录时，将 `--root 父目录` 放在每条命令的子命令之前。
+
+1. 按[检查步骤](#先检查再写入)核对记录、状态和下一步。中断后先查看 `plan.resume` 和[已有回执](#contract-11-任务恢复与事件预演)，只补派缺失任务。
+2. 按 `plan.tasks` 和 `suggested_routes` 安排任务。`plan.shadow` 仅供[影子调度对照](research-rounds.md#影子调度)，不改变实际分派。协调器用 `pack` 隔离任务材料，并负责写入研究记录。
+3. 用户选题后，主控在 `select` 中显式设置 `mode="autonomous"`。手动提交时省略该字段会使用分批模式。详见[轮次预算和停止条件](research-rounds.md)。
+
 ## Contract 12 证明图与成本
 
 长会话可用 `plan demo --compact`。该视图省略 reported_usage 与 shadow.history，保留任务、预算、门禁、恢复和影子建议，并在生成的 pack_cmd 中加入 --compact。需要复盘时重新运行普通 plan。cost-report.by_role 给出各角色派发数、每次派发平均输入和总 Token、缓存量及用量覆盖率。每项均独立判断是否完整，未报告缓存不按零处理。总输入已包含其中的缓存部分。
