@@ -6,6 +6,8 @@
 
 ## Contract 12 证明图与成本
 
+核对检查点后，可用 `plan demo --compact` 查看精简计划，用 `proof-graph` 查看证明依赖，用 `cost-report` 查看各角色的用量。[影子调度](research-rounds.md#影子调度)仅提供对照建议。
+
 长会话可用 `plan demo --compact`。该视图省略 reported_usage 与 shadow.history，保留任务、预算、门禁、恢复和影子建议，并在生成的 pack_cmd 中加入 --compact。需要复盘时重新运行普通 plan。cost-report.by_role 给出各角色派发数、每次派发平均输入和总 Token、缓存量及用量覆盖率。每项均独立判断是否完整，未报告缓存不按零处理。总输入已包含其中的缓存部分。
 
 先按[检查步骤](#先检查再写入)核对 `verify`、`status`、`plan`。下列只读示例使用默认的 `runs/demo/`，请换成实际项目名。查看整个证明图时省略 `--id`，追踪多个节点时可重复传入。

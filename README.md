@@ -56,19 +56,6 @@ cd crypto-scholar
 
 > 仅需查新、检查证明或审稿时，使用[只读技能 `crypto-verify`](docs/agent-setup.md)，不会启动研究或消耗轮次。
 
-## 查看或继续已有研究
-
-忘记项目名时，在仓库根目录运行 `python3 -B tools/harness.py list`。把下表中的 `demo` 换成列出的项目名。
-
-| 目的 | 在客户端中说 |
-|---|---|
-| 只看进度 | 检查 demo 的进度、证据和剩余轮次，暂不推进。 |
-| 继续研究 | 从 demo 的检查点继续，先核对已完成的工作。 |
-
-若列表为空，先确认仓库位置和项目目录。研究记录默认保存在本机的 `runs/`，换机时请按[恢复步骤](docs/project-state.md#恢复次序)交接。
-
-核对检查点后，可用 `python3 -B tools/harness.py plan demo --compact` 查看精简计划。查看证明依赖和角色用量见[证明图与成本](docs/state-tools.md#contract-12-证明图与成本)。[影子调度](docs/research-rounds.md#影子调度)仅提供对照建议。
-
 ## 多 Agent 协作
 
 协调器按[轮次协议](docs/research-rounds.md)派发隔离任务。研究者核对原始证据，审稿人独立判断，协调器负责写入与恢复。中断后先检查已有回执，再按[恢复步骤](docs/project-state.md#恢复次序)补齐缺失任务。
