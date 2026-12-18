@@ -1,6 +1,7 @@
 """Read-only diagnostics for manuscript inputs."""
 
 import re
+from crypto_checks.semantic_diff import classify
 import json
 import shutil
 import subprocess
@@ -72,24 +73,31 @@ def doctor(formal=(), cache=None, require_references=False):
         except OSError:
             pass
         (root / "probe.tex").write_text(r"\documentclass{article}\begin{document}Probe\end{document}")
-        commands = [
-            ["tectonic", "--only-cached", "probe.tex"]
-            if shutil.which("tectonic")
-            else ["pdflatex", "-no-shell-escape", "-halt-on-error", "probe.tex"],
-            ["pdfinfo", "probe.pdf"],
-            ["pdftoppm", "-singlefile", "-png", "-scale-to", "128", "probe.pdf", "probe"],
-        ]
-        checks = {}
-        for cmd in commands:
+        attempts, checks = {}, {}
+
+        def probe_command(cmd):
             try:
                 run = subprocess.run(cmd, cwd=root, capture_output=True, timeout=45)
-                checks[cmd[0]] = (
-                    True
-                    if not run.returncode
-                    else run.stderr.decode(errors="replace")[-400:] or "failed"
-                )
+                return True if not run.returncode else (run.stderr or run.stdout).decode(errors="replace")[-400:] or "failed"
             except (OSError, subprocess.TimeoutExpired) as exc:
-                checks[cmd[0]] = str(exc)
+                return str(exc)
+
+        engines = [["tectonic", "--only-cached", "probe.tex"],
+                   ["pdflatex", "-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error", "probe.tex"]]
+        for cmd in engines:
+            if not shutil.which(cmd[0]):
+                continue
+            if cmd[0] == "pdflatex" and "miktex" in shutil.which("pdflatex").lower():
+                cmd.insert(1, "--disable-installer")
+            attempts[cmd[0]] = probe_command(cmd)
+            if attempts[cmd[0]] is True and (root/"probe.pdf").is_file():
+                checks[cmd[0]] = True
+                break
+        if checks:
+            checks["pdfinfo"] = probe_command(["pdfinfo", "probe.pdf"])
+            checks["pdftoppm"] = probe_command(["pdftoppm", "-singlefile", "-png", "-scale-to", "128", "probe.pdf", "probe"])
+        else:
+            checks["compiler"] = "未生成 PDF，跳过解析与渲染"
         return dict(
             ok=all(x is True for x in checks.values())
             and (root / "probe.png").is_file()
@@ -100,12 +108,13 @@ def doctor(formal=(), cache=None, require_references=False):
             formal_checks=formal_checks,
             alternatives={
                 k: "检查本地 TeX 缓存，或使用 pdflatex"
-                if k in ("pdflatex", "tectonic")
+                if k in ("pdflatex", "tectonic", "compiler")
                 else "安装 Poppler 后重验"
                 for k, v in checks.items()
                 if v is not True
             },
             checks=checks,
+            compiler_attempts=attempts,
             temporary_writable=True,
             references=probes,
             formal_available=[
@@ -169,9 +178,64 @@ def structure(root, path, policy, stack=(), *, outline=None):
     return dict(ok=not issues, issues=issues, titles=titles, warnings=[x for x in titles if "?" in x])
 
 
-def preflight(root, state, item, forbidden=()):
+def select_visual_pages(tex, total, aux="", log="", limit=6):
+    from crypto_checks.visual_pages import visual_plan
+    return visual_plan({"main.tex": tex}, total, aux, log, limit)["visual_priority_pages"]
+
+
+def visual_diagnostics(root, item, files, total, log, cache=None):
+    from crypto_checks.visual_pages import read_sync, visual_plan
+    source = root / item["source"]
+    paths = {name:root / name for name in files if name.endswith(".tex")}
+    tex = {name:_strip_tex_comments(path.read_text(encoding="utf8")) for name,path in paths.items()}
+    aux = source.with_suffix(".aux")
+    sync = source.with_suffix(".synctex.gz")
+    newest = max(path.stat().st_mtime_ns for path in paths.values())
+    content = ""
+    if aux.is_file() and aux.resolve() == aux and aux.stat().st_mtime_ns >= newest:
+        content = aux.read_text(encoding="utf8", errors="replace")
+    use_sync = sync.is_file() and sync.resolve() == sync and sync.stat().st_mtime_ns >= newest
+    limit = item.get("visual_limit", 6)
+
+    def locate():
+        locations = read_sync(sync, paths, total) if use_sync else {}
+        return visual_plan(tex, total, content, log, limit, locations)
+
+    if not cache:
+        return locate()
+    from checks import digest
+    return cache.get("visual-pages", [str(source), list(tex.items()), total, content, log, limit,
+                                      digest(sync) if use_sync else None], locate)
+
+
+def trace_claims(root, state, item, claims):
+    from checks import audit_claims
+    from storage import parse
+    evidence(root, item["mapping"])
+    rows = parse((root / item["mapping"]).read_text(encoding="utf8"))
+    result = audit_claims(_expand_tex(root, item["source"]), rows, state, claims)
+    from crypto_checks.experiment_audit import audit_experiment
+    for row in rows:
+        exp = state["nodes"].get(row["node"], {}).get("experiment", {})
+        if "measurement" in exp:
+            summary = audit_experiment(root, exp)
+            if row["baseline"] != summary["baseline"] or row["source_field"] not in summary["aggregates"]:
+                result["issues"].append(f"{row['node']}: 表格基线或输出字段不符")
+                result["ok"] = False
+    missing = set(item.get("supplementary_evidence", [])) - {row["node"] for row in rows}
+    if missing:
+        result["issues"].append(f"缺补充实验映射 {sorted(missing)}")
+        result["ok"] = False
+    return result
+
+
+def preflight(root, state, item, forbidden=(), *, strict=False, cache=None):
     policy = state["venue"]["policy"]
-    layout = structure(root, item["source"], policy, outline=state.get("outline"))
+    def inspect_layout():
+        return structure(root, item["source"], policy, outline=state.get("outline"))
+
+    layout = cache.get("structure", [_expand_tex(root, item["source"]), policy, state.get("outline")],
+                       inspect_layout) if cache else inspect_layout()
     links = item.get("public_links", {})
     require(
         isinstance(links, dict) and all(isinstance(why, str) and why.strip() for why in links.values()),
@@ -189,21 +253,37 @@ def preflight(root, state, item, forbidden=()):
         forbidden_terms=forbidden,
         anonymous=policy["anonymous"],
         public_links=links,
+        cache=cache,
     )
     issues = result["issues"]
+    if strict or item.get("diagnostics", {}).get("claim_trace_version") == 1:
+        trace = trace_claims(root, state, item, state["writing"]["claims"])
+        issues.extend(trace["issues"])
+        result["warnings"].extend(trace["warnings"])
+        result["summary"]["claim_trace_version"] = 1
     issues.extend(layout["issues"])
     if state["venue"].get("profile") and policy["kind"] != "internal":
         intro = state["outline"]["sections"][0]
         if not set(state["writing"]["claims"]) <= set(intro["claims"]):
             issues.append("引言未映射全部核心贡献")
     log = (root / item["log"]).read_text(errors="replace")
-    if "Output written on" not in log or "Overfull" in log:
-        issues.append("日志缺少成功输出或存在排版溢出")
-    try:
-        info = subprocess.run(["pdfinfo", str(root / item["pdf"])], capture_output=True, timeout=30)
-    except (subprocess.TimeoutExpired, OSError) as exc:
-        raise ValueError("无法读取 PDF，请运行 doctor") from exc
-    meta = info.stdout.decode(errors="replace")
+    if "Output written on" not in log:
+        issues.append("日志缺少成功输出")
+    def pdf_metadata():
+        try:
+            info = subprocess.run(["pdfinfo", str(root / item["pdf"])], capture_output=True, timeout=30)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise ValueError("无法读取 PDF，请运行 doctor") from exc
+        require(info.returncode == 0, "PDF 不可读")
+        output = info.stdout.decode(errors="replace")
+        return "\n".join(line for line in output.splitlines() if line.startswith(("Author:", "Pages:")))
+
+    exe = shutil.which("pdfinfo") if cache else None
+    if exe:
+        from checks import digest
+        meta = cache.get("pdfinfo", [digest(Path(exe)), evidence(root, item["pdf"])], pdf_metadata)
+    else:
+        meta = pdf_metadata()
     pages = re.search(r"(?m)^Pages:\s+(\d+)", meta)
     total = int(pages[1]) if pages else 0
     counted = total
@@ -211,7 +291,9 @@ def preflight(root, state, item, forbidden=()):
         boundaries = re.findall(r"(?m)^CS-BODY-END=(\d+)\s*$", log)
         counted = int(boundaries[0]) if len(boundaries) == 1 else 0
     result["summary"]["counted_pages"] = counted
-    if info.returncode or not 0 < counted <= min(total, policy["pages"]):
+    result["summary"]["pdf_author_clear"] = not bool(re.search(
+        r"(?im)^Author:[ \t]+(?![ \t]*anonymous\s*$)\S", meta))
+    if not 0 < counted <= min(total, policy["pages"]):
         issues.append("PDF 不可读或超页")
     if policy["anonymous"] and re.search(r"(?im)^Author:[ \t]+(?![ \t]*anonymous\s*$)\S", meta):
         issues.append("PDF 作者信息未清除")
@@ -229,7 +311,7 @@ def preflight(root, state, item, forbidden=()):
                 if stem.suffix
                 else [stem.with_suffix(s) for s in (".pdf", ".png", ".jpg", ".jpeg")]
             )
-            found = [str(x) for x in choices if (root / x).is_file()]
+            found = [x.as_posix() for x in choices if (root / x).is_file()]
             require(
                 len(found) == 1 and Path(found[0]).suffix.lower() in (".png", ".jpg", ".jpeg", ".pdf"),
                 "图形文件缺失或引用不唯一",
@@ -243,13 +325,26 @@ def preflight(root, state, item, forbidden=()):
                 for ext in (".cls", ".sty"):
                     candidate = Path(path).parent / (token.strip() + ext)
                     if (root / candidate).is_file():
-                        evidence(root, str(candidate))
-                        assets.append(str(candidate))
+                        evidence(root, candidate.as_posix())
+                        assets.append(candidate.as_posix())
+    if strict or item.get("diagnostics", {}).get("template_audit") == 1:
+        from crypto_checks.venue_library import template_check
+        expanded = _expand_tex(root, item["source"])
+        review = template_check(root, item["source"], state["venue"], expanded, cache=cache)
+        issues.extend(review["issues"])
+        result["warnings"].extend(review["warnings"])
+        assets.extend(review["files"])
+        result["summary"]["template_audit"] = 1
+        from crypto_checks.table_generation import generate
+        generated = generate(root, state, item["mapping"], source=item["source"],
+                             checked=result["checked_files"], text=expanded)
+        issues.extend(generated["issues"])
+        result["summary"]["generated_files"] = generated["files"]
     profile = state["venue"].get("profile")
     if profile:
         approved = profile["template_files"]
         for name, expected in approved.items():
-            path = str(Path(item["source"]).parent / name)
+            path = (Path(item["source"]).parent / name).as_posix()
             require(evidence(root, path) == expected, "锁定模板摘要不匹配")
             assets.append(path)
         for path in assets:
@@ -266,6 +361,21 @@ def preflight(root, state, item, forbidden=()):
                 r"-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|(?:/Users/|/home/|\.harness\.json)", text
             ):
                 issues.append("源码或文献包含私钥或内部路径")
+    if "diagnostics" not in item and ("visual_limit" in item or item.get("op") == "preflight"):
+        plan = visual_diagnostics(root, item, result["checked_files"], total, log, cache)
+        result.update(plan, visual_model_tier="fast", pdf_sha256=evidence(root, item["pdf"]))
+    elif "visual_report" in item.get("diagnostics", {}):
+        from crypto_checks.visual_pages import report_pages
+        meta = item["diagnostics"]
+        report = item["visual"]["file"]
+        evidence(root, report)
+        sha = evidence(root, item["pdf"])
+        require(sha == meta["pdf_sha256"] and total == meta["pages"], "视觉审稿 PDF 或页数变化")
+        require(report_pages((root / report).read_text(encoding="utf-8-sig"), sha,
+                             meta["visual_priority_pages"], total) == meta["checked_pages"], "实查页记录变化")
+    if cache:
+        result["cache"] = cache.stats()
+    result["summary"]["warning_count"] = len(result["warnings"])
     result["ok"] = not issues
     return result
 
@@ -366,7 +476,7 @@ def _section_map(text):
     return sections
 
 
-def manuscript_diff(root, old_source, new_source, *, old_mapping=None, new_mapping=None):
+def manuscript_diff(root, old_source, new_source, *, old_mapping=None, new_mapping=None, evidence_changed=False):
     """Deterministic diff between manuscript revisions to safely enable incremental re-review."""
     root_resolved = Path(root).resolve()
     old_text = _expand_tex(root_resolved, old_source)
@@ -386,12 +496,28 @@ def manuscript_diff(root, old_source, new_source, *, old_mapping=None, new_mappi
     all_titles = list(dict.fromkeys([*old_secs, *new_secs]))
     changed_sections = [t for t in all_titles if old_secs.get(t) != new_secs.get(t)]
 
+    import difflib
+    delta = difflib.unified_diff(old_text.splitlines(), new_text.splitlines(), "previous", "current", n=1, lineterm="")
+    excerpt = []
+    length = 0
+    for line in delta:
+        if length + len(line) > 2000:
+            excerpt.append(line[:2000-length] + " [truncated]")
+            break
+        excerpt.append(line)
+        length += len(line) + 1
+    category, reasons = classify(old_text, new_text, changed_tech_keys)
+    if evidence_changed:
+        category, reasons = "evidence_change", reasons + ["evidence_digest"]
     math_or_cite_changed = bool(changed_tech_keys)
     return {
+        "category": category,
+        "review_reasons": reasons,
         "old_source": old_source,
         "new_source": new_source,
         "math_or_cite_changed": math_or_cite_changed,
         "changed_technical_facets": changed_tech_keys,
         "changed_sections": changed_sections,
-        "carry_over_eligible": [] if math_or_cite_changed else ["correctness", "novelty"],
+        "unified_diff": "\n".join(excerpt),
+        "carry_over_eligible": ["correctness", "novelty"] if category in ("format_only", "prose_only") else [],
     }

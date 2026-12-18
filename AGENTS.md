@@ -16,6 +16,7 @@
 - [客户端与技能](docs/agent-setup.md) · [协调器](prompts/orchestrator.md) · [轮次与调度](docs/research-rounds.md)
 - [领域画像](docs/domain-profiles.md) · [查新](docs/novelty-review.md) · [证明验证](docs/cryptography-verification.md)
 - [项目状态](docs/project-state.md) · [工具手册](docs/state-tools.md) · [投稿规范](docs/publication.md)
+- [维护交接与验证边界](docs/status.md) · [合成评测](evaluations/README.md) · [运行基准](tests/benchmarks/README.md)
 - [CLI 入口](tools/harness.py) · [工作流引擎](tools/engine/__init__.py)（[兼容入口](tools/workflow.py)） · [确定性检查](tools/crypto_checks/__init__.py)（[兼容入口](tools/checks.py)） · [日志](tools/storage.py) · [归档](tools/archives.py) · [文献库](tools/library.py) · [预检](tools/publication.py) · [单元测试](tests/)
 
 ## 修改约定
@@ -24,7 +25,7 @@
 - Claude Code 的 `.claude/skills/<名称>` 仅使用指向 `../../.agents/skills/<名称>` 的相对目录符号链接。技能正文只维护在 `.agents/skills/`，角色提示词只维护在 `prompts/`。
 - 仓库本地工具（`tools/`）保持 model-free，不引入模型 SDK、模型 CLI 依赖或常驻服务（宿主 Agent 自身底层所连模型以及经用户明确授权的外部模型 API/CLI 复核不受此限）。默认兼容 Python 3.9+，优先用标准库。
 - 目录、文档和提示词使用英文小写连字符，Python 模块用 `snake_case`，测试用 `test_*.py`。保留 `README.md`、`AGENTS.md`、`SKILL.md` 等约定入口。改名时更新 Markdown、文本路径、示例、测试和清单，注意大小写敏感的文件系统。
-- 工作流规则放在 `tools/engine/`（经 `tools/workflow.py` 兼容导出），可独立复用的确定性检查放在 `tools/crypto_checks/`（经 `tools/checks.py` 兼容导出），日志与归档放在 `tools/storage.py`、`tools/archives.py`，CLI 入口在 `tools/harness.py`。修改事件前考虑历史重放（支持 `contract 1–5`）。旧记录保留原版本语义，新提交按当前规则校验。变更事件时覆盖成功、拒绝和历史恢复（`tests/` 单元测试须全部通过）。修改[工具手册](docs/state-tools.md)中的事件示例时，按实际顺序在临时目录验证，避免跳过必须的前置步骤。
+- 工作流规则放在 `tools/engine/`（经 `tools/workflow.py` 兼容导出），可独立复用的确定性检查放在 `tools/crypto_checks/`（经 `tools/checks.py` 兼容导出），日志与归档放在 `tools/storage.py`、`tools/archives.py`，CLI 入口在 `tools/harness.py`。修改事件前考虑历史重放（版本范围以 `tools/storage.py` 的 `SUPPORTED_CONTRACTS` 为准，新写入版本见 `tools/engine/state.py` 的 `CURRENT_CONTRACT`）。旧记录保留原版本语义，新提交按当前规则校验。变更事件时覆盖成功、拒绝和历史恢复（`tests/` 单元测试须全部通过）。修改[工具手册](docs/state-tools.md)中的事件示例时，按实际顺序在临时目录验证，避免跳过必须的前置步骤。
 - 研究记录只由协调器通过状态工具写入。先核实 `verify`、`status` 和 `plan`，以当前 rev 提交事件。不要手改 `STATE.md`、`.harness.json`、锁文件或冻结证据。修订用新版本，引用失效需检查依赖者（含受影响的已验证子目标）。维护测试写入临时目录，调用命令时把 `--root` 放在子命令前。
 - 保留用户选题与核心贡献重选环节（选定课题后可按 `mode="autonomous"` 全自动推进至 `ready`，不代为外发投稿）。独立复核不能由作者自评代替。区分“某条推导不成立”“未检出覆盖”“具体参数平凡化”和“已经证明”。真实性判断需要原文或可复核的数学依据。
 - 盲审者只接收指定题面、指令、允许使用的材料和检索权限，优先用 `harness.py pack` 生成剥离交接备注和禁用文件的任务包。排除含交接备注的状态输出。不要传入答案键、历史作答或评测报告。保留原始记录，新增实验使用新版本目录。不要为让检查通过而覆盖旧数据或重算受损证据的摘要。

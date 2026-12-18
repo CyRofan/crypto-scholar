@@ -1,0 +1,12 @@
+{
+  "venue": "PKC",
+  "edition": "2025",
+  "checked_at": "2026-12-18",
+  "status": "historical",
+  "official_url": "https://pkc.iacr.org/2025/papersubmission.php",
+  "template_class": "llncs",
+  "page_limit": 30,
+  "page_scope": "body",
+  "anonymous": true,
+  "notes": "投稿正文不含参考文献和辅助材料。保留页码。"
+}

@@ -4,7 +4,7 @@
 
 按任务核对宿主能力。只读检查、正式研究和交付所需的环境不同。
 
-1. **本地文件读写与命令执行**：能读写工作区文件，并运行 Python 3.9+ 执行 `tools/harness.py`（纯标准库，无模型依赖）。
+1. **本地文件读写与命令执行**：能读写工作区文件，并运行 Python 3.9+ 执行 `tools/harness.py`（纯标准库，无模型依赖）。 下文以 `python3` 为例。Windows 若只有 `python`，先用 `python --version` 确认版本，再替换命令名。
 2. **公开网络检索**：正式选题与查新需要检索公开文献（如 IACR ePrint、arXiv 等）；无联网时仅可做只读推导检查或离线演练。
 3. **独立上下文能力（推荐，可降级）**：支持**不继承父会话历史**的原生子代理，用于隔离查新、单稿验证、反例审查、横向复核和四方审稿；不支持时可退化为手动新开干净会话。
 
@@ -17,7 +17,7 @@ python3 -B tools/harness.py list
 python3 -B tools/harness.py doctor
 ```
 
-检查 `ok` 和每项 `checks`。若本机有 Tectonic，探针使用其离线缓存，否则调用 pdflatex。PDF 检查用 Poppler 的 pdfinfo 和 pdftoppm。缺失资源时先修复对应工具。正式模板还要另行编译。
+检查 `ok` 和每项 `checks`。先尝试 Tectonic 离线缓存，失败后尝试本机 pdflatex。compiler_attempts 保留各次结果，未生成 PDF 时跳过解析与渲染。PDF 检查用 Poppler 的 pdfinfo 和 pdftoppm。缺失资源时先修复对应工具。正式模板还要另行编译。
 
 - `--cache` 指定既有目录做临时写入和读回。默认只测临时目录。
 - `--require-references` 要求至少一个受检文件，且所有受检文件可读。PDF 还须可解析。空清单不证明可以访问文献。
@@ -65,7 +65,7 @@ python3 -B tools/harness.py doctor
 
 1. 在包含 `tools/` 和 `prompts/` 的仓库根目录新建会话，确认客户端可以读取两个 [技能入口](../.agents/skills/)。
 2. Claude Code 使用 [CLAUDE.md](../CLAUDE.md) 导入项目指令。若技能链接被检出成文本文件，在支持符号链接的环境重新检出。
-3. 可让客户端读取 [只读技能](../.agents/skills/crypto-verify/SKILL.md) 并核查已有项目。核对实际会话隔离能力，禁止把完整项目目录交给盲审者。
+3. 可让客户端读取 [只读技能](../.agents/skills/crypto-verify/SKILL.md) 并核查已有项目。核对实际会话隔离能力，禁止把完整项目目录交给盲审者。 严格只读的诊断命令按[诊断缓存](state-tools.md#诊断缓存)加 `--no-cache`。
 
 ## 跨端交接
 

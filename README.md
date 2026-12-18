@@ -69,11 +69,13 @@ cd crypto-scholar
 
 ## 多 Agent 协作
 
-协调器按[轮次协议](docs/research-rounds.md)分派工作。多条路线先用 `screen` 排查重复任务和共同的参数障碍，再按历史深度按需生成隔离简报并注入确定性账本卡片（`ledger_cards`）。技术验证采用 fail-fast 级联复核（单稿重建发现致命漏洞时短路跳过反例审查，全路否决时跳过横向复核，存活路线保留完整双重审查与独立查新）；引理经隔离复验与 `crypto_contract` 契约校验后入账。纯文字返修经确定性 `manuscript_diff` 证实数学、公式与引用零改动时，可继承前版已通过的正确性/创新性审稿，仅重审受影响角色；任意技术或引用改动仍触发完整四方盲审。
+协调器按[轮次协议](docs/research-rounds.md)派发隔离任务。研究者核对原始证据，审稿人独立判断，协调器负责写入与恢复。中断后先检查已有回执，再按[恢复步骤](docs/project-state.md#恢复次序)补齐缺失任务。
 
 主控在用户选题后显式提交 `mode="autonomous"`。直接操作命令行时，省略该字段会进入分批模式。预算和停止条件见[研究轮次](docs/research-rounds.md)。工具按事件生成计划，由宿主 Agent 执行。缺少必要材料或隔离条件时记录阻塞，核心贡献改变须重新选题。
 
 ## 文档导航
+
+- **维护与验收**：[工作区交接](docs/status.md) · [基准测试](tests/benchmarks/README.md) · [合成评测](evaluations/README.md) · [模板来源](venues/README.md)
 
 - **协议与架构**：[文档索引](docs/README.md) · [总体架构](docs/architecture.md) · [客户端设置](docs/agent-setup.md) · [状态与验证工具](docs/state-tools.md)
 - **技能与提示词**：[crypto-scholar（主流程）](.agents/skills/crypto-scholar/SKILL.md) · [crypto-verify（只读复核）](.agents/skills/crypto-verify/SKILL.md) · [协调器提示词](prompts/orchestrator.md)

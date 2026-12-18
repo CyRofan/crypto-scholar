@@ -162,6 +162,7 @@ def audit_manuscript_files(
     forbidden_terms=(),
     anonymous=True,
     public_links=(),
+    cache=None,
 ):
     """Static checks for LaTeX citations/labels, anonymity leaks, PDF Info metadata, logs, and claim maps."""
     root_resolved = root.resolve()
@@ -195,6 +196,15 @@ def audit_manuscript_files(
             if (root_resolved / rel_cand).is_file():
                 queue.append(rel_cand)
 
+    from .writing_hygiene import de_ai_hygiene
+    from .discourse_audit import discourse_audit
+    def scan():
+        return [discourse_audit(clean_texts), *de_ai_hygiene(clean_texts)]
+
+    discourse, blocked, flagged = cache.get("prose", list(clean_texts.items()), scan) if cache else scan()
+    warnings.extend(discourse)
+    issues.extend(blocked)
+    warnings.extend(flagged)
     all_raw = "\n".join(raw_texts.values())
     all_clean = "\n".join(clean_texts.values())
 
@@ -244,7 +254,9 @@ def audit_manuscript_files(
         evidence(root_resolved, bpath)
         checked.append(bpath)
         btext = (root_resolved / bpath).read_text(encoding="utf-8")
-        bib_keys.update(re.findall(r"@\w+\s*\{\s*([^,\s]+)\s*,", btext))
+        def keys():
+            return re.findall(r"@\w+\s*\{\s*([^,\s]+)\s*,", btext)
+        bib_keys.update(cache.get("bib-keys", btext, keys) if cache else keys())
     if cited and (discovered_bibs or bib_keys):
         missing_cites = sorted(cited - bib_keys)
         if missing_cites:
@@ -315,15 +327,18 @@ def audit_manuscript_files(
         ):
             if re.search(pat, ltext):
                 issues.append(msg)
-        overfull = len(re.findall(r"Overfull \\hbox", ltext))
-        if overfull:
-            warnings.append(f"编译日志包含 {overfull} 处 Overfull \\hbox 排版警告")
+        for number, line in enumerate(ltext.splitlines(), 1):
+            if re.search(r"Overfull\s+\\[hv]box", line):
+                size = re.search(r"(\d+(?:\.\d+)?)pt", line)
+                bucket = warnings if size and float(size[1]) <= 2 else issues
+                bucket.append(f"{log_path}:{number}: {line.strip()} (阈值 2pt)")
 
     if claims_map is not None:
         require(isinstance(claims_map, list) and claims_map, "claims_map 须为非空数组")
+        from .claim_trace import OPTIONAL
         mapped_nodes = set()
         for row in claims_map:
-            fields(row, "node label")
+            fields(row, "node label", OPTIONAL)
             nid = identifier(row["node"], "SLXC")
             lbl = string(row["label"], "label")
             mapped_nodes.add(nid)
@@ -345,6 +360,7 @@ def audit_manuscript_files(
         "issues": issues,
         "warnings": warnings,
         "summary": {
+            "discourse_warnings": len(discourse),
             "tex_files": len(seen_tex),
             "bib_files": len(discovered_bibs),
             "labels": len(labels),

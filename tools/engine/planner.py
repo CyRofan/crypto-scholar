@@ -2,6 +2,7 @@
 
 from checks import REFEREES, venue_policy
 
+from .leases import CLOSED, expired
 from .state import (
     CURRENT_CONTRACT,
     MISSING_COMMITMENT,
@@ -108,29 +109,16 @@ def _plan_active_round(s, base):
         for rt in candidates
         if f"{rt}.proof" not in steps
     ]
-    if proof_tasks:
-        base.update(
-            stage="round_verify",
-            autonomous_continue=True,
-            parallelizable=len(proof_tasks) > 1,
-            reason=f"轮次 {rid} 先行并行执行独立单稿重建验证（发现致命缺陷标 fatal=true 可短路跳过反例审查）",
-            tasks=proof_tasks,
-        )
-        return base
-
-    # Stage 2: run adversary ONLY for routes whose proof did NOT fail with fatal=true.
-    adv_tasks = [
+    ready = proof_tasks + [
         _task(name, "adversary", f"step {rt}.adversary", round_id=rid, route=rt, claim=r["routes"][rt])
         for rt in candidates
-        if f"{rt}.adversary" not in steps and not route_proof_fatal(steps, rt)
+        if f"{rt}.proof" in steps and f"{rt}.adversary" not in steps and not route_proof_fatal(steps, rt)
     ]
-    if adv_tasks:
+    if ready:
         base.update(
-            stage="round_verify",
-            autonomous_continue=True,
-            parallelizable=len(adv_tasks) > 1,
-            reason=f"轮次 {rid} 对未致命失败的候选路线并行执行独立反例审查",
-            tasks=adv_tasks,
+            stage="round_verify", autonomous_continue=True, parallelizable=len(ready) > 1,
+            reason=f"轮次 {rid} 并行验证已就绪路线，致命缺陷短路同路线反例审查",
+            tasks=ready,
         )
         return base
 
@@ -214,6 +202,17 @@ def _plan_between_rounds(s, base):
             tasks=[{"role": "coordinator", "target": k, "next_event": "rerun"} for k in pending],
         )
         return base
+    from .sources import obligations
+    targets = set(s.get("venue", {}).get("claims", verified_claims))
+    pending_sources = [row for row in obligations(s) if row["stage"] != "impact_resolved"
+                       and targets.intersection(row["affected_claims"])]
+    if pending_sources:
+        base.update(stage="source_review", autonomous_continue=False, human_input_required=True,
+                    reason="核心来源需补读或处理覆盖影响，暂停新增研究轮次",
+                    tasks=[dict(role="coordinator", target=row["source"] or row["id"],
+                                next_event="library-attach" if not row["source"] else "source_review",
+                                impact=row["impact"]) for row in pending_sources])
+        return base
     if verified_claims and base["research_gate"]["blockers"] == [MISSING_COMMITMENT]:
         base.update(
             stage="significance",
@@ -260,6 +259,19 @@ def _plan_between_rounds(s, base):
         )
         return base
 
+    from .failures import current, paused_routes
+    failures = current(s)
+    paused = [key for key, row in failures.items() if row["paused"]]
+    base["retry_requirements"] = {k: row["routes"] for k, row in failures.items()
+                                  if max(row["routes"].values(), default=0) >= 2}
+    available = [r for r in ROUTE_POOL[:cfg["max_routes"]] if r not in paused_routes(s)]
+    pending = [k for k in paused if failures[k]["needs_review"]]
+    if pending or not available:
+        base.update(stage="failure_review", autonomous_continue=bool(pending),
+                    parallelizable=len(pending) > 1, human_input_required=not pending,
+                    reason="连续三次同因失败，先复盘。保持暂停时等待新依据或用户重选。",
+                    tasks=[_task(name, "failure-reviewer", "failure_review", target=k) for k in pending])
+        return base
     if remaining == 0:
         base.update(
             stage="budget_exhausted",
@@ -274,7 +286,7 @@ def _plan_between_rounds(s, base):
 
     tasks = []
     width = min(cfg["max_routes"], 1 + int(len(open_subgoals) > 1) + s["stalled"])
-    base["suggested_routes"] = list(ROUTE_POOL[:width])
+    base["suggested_routes"] = available[:width]
     if s["stalled"] >= 2:
         tasks.append(
             _task(
@@ -303,7 +315,7 @@ def _plan_between_rounds(s, base):
                 name,
                 "summarizer",
                 "为每条计划路线独立生成简报后调用 begin（含 briefs）",
-                route="A",
+                route=available[0],
             )
         )
     base.update(
@@ -510,7 +522,7 @@ def build_plan(s, now=None):
             )
     if (
         s.get("venue")
-        and s["venue"]["policy"]["kind"] != "internal"
+        and s["venue"]["policy"]["kind"] not in ("internal", "target_draft")
         and not s["venue"].get("profile")
         and s["phase"] in ("research", "writing", "review")
     ):
@@ -519,7 +531,7 @@ def build_plan(s, now=None):
             reason="请重新核对投稿要求并补齐目标档案",
             tasks=[dict(role="coordinator", next_event="retarget")],
         )
-    if s.get("venue") and s["phase"] in ("research", "writing", "review") and plan["stage"] != "retarget":
+    if s.get("venue") and s["phase"] in ("research", "writing", "review") and plan["stage"] not in ("retarget", "source_review"):
         gate = research_gate(s, s["venue"]["claims"])
         if not gate["allowed"]:
             op = "reopen" if s["phase"] != "research" else "retarget"
@@ -532,7 +544,7 @@ def build_plan(s, now=None):
         now
         and plan["stage"] == "ready_for_human"
         and s.get("venue")
-        and s["venue"]["policy"]["kind"] != "internal"
+        and s["venue"]["policy"]["kind"] not in ("internal", "target_draft")
         and not policy_current(s, now)
     ):
         plan.update(
@@ -543,7 +555,7 @@ def build_plan(s, now=None):
     if now and plan["stage"] == "freeze":
         pre = s["preflight"]
         if (
-            s["venue"]["policy"]["kind"] != "internal"
+            s["venue"]["policy"]["kind"] not in ("internal", "target_draft")
             and pre.get("policy_check", {}).get("date") != now[:10]
         ):
             plan.update(
@@ -554,7 +566,7 @@ def build_plan(s, now=None):
     live = {
         k: v
         for k, v in s.get("tasks", {}).items()
-        if v["status"] not in ("failed", "invalid", "committed")
+        if v["status"] not in CLOSED + ("committed",)
     }
     if s.get("tasks"):
         plan["reported_usage"] = task_usage(s)
@@ -563,7 +575,8 @@ def build_plan(s, now=None):
             k: dict(
                 request=v["request"],
                 input_digest=v["input_digest"],
-                next_status={
+                lease_until=v.get("lease_until"),
+                next_status="expired" if expired(v, now) else {
                     "planned": "dispatched",
                     "dispatched": "running",
                     "running": "returned",

@@ -14,7 +14,7 @@
 
 ## 一个完整轮次（Cogentic §2.1–§2.4 + 密码学增强）
 
-1. **子目标拆解与按需简报（§2.1）。** 复杂命题先通过 `subgoal` 拆成 `G01`, `G02`, ... 依赖树。每轮规划 1–4 条有实质差异的路线（全自动模式默认 `max_routes=4`，分批模式默认 `2`），仅有一条有价值的路线时不凑数。`plan_next_round.suggested_routes` 从一条开始，多个开放子目标加一条，每连续停滞一轮再加一条，受上限约束。历史轻量时（首轮 ≤2 路线，或历史轮次 ≤1 且活跃 `L/X/D` ≤4 且无停滞），调度器跳过独立摘要员，由研究员直接消费任务包内自带的 0-Token 确定性 `ledger_cards`；进入深水区后再为每条路线委派独立的[历史摘要员](../prompts/research/summarizer.md)（`pack --role summarizer`）生成隔离简报 `rounds/R00X/brief-<路线>.md`，随 `begin.briefs` 冻结（此时研究员任务包只读简报与 `ledger_cards`，不再重复倾倒全部历史原文）。
+1. **子目标拆解与按需简报（§2.1）。** 复杂命题先通过 `subgoal` 拆成 `G01`, `G02`, ... 依赖树。每轮规划 1–4 条有实质差异的路线（全自动模式默认 `max_routes=4`，分批模式默认 `2`），仅有一条有价值的路线时不凑数。`plan_next_round.suggested_routes` 从一条开始，多个开放子目标加一条，每连续停滞一轮再加一条，受上限约束。以 `plan.tasks` 决定是否需要摘要员。需要时按路线生成[隔离简报](../prompts/research/summarizer.md)，由 `begin.briefs` 冻结。
 2. **并行探索与 0-Token 确定性预检。** 各路线研究员（`pack --role researcher`）读取本路线简报（如有）、确定性 `ledger_cards`、内联 `profile_checklist` 与 `prover_directives`，提供精确带量词命题、游戏转移表/推导、依赖、具体参数代入检验与 `precheck` 复算摘要。必要时委派[实验员](../prompts/research/experimenter.md)执行实测或形式化检验。草稿阶段确认行不通的路线可标为 `dead_end`，跳过该路线后续验证。
 3. **Fail-Fast 级联对抗验证（§2.2）。**
    - 先对全部非 `dead_end` 路线并行委派单稿验证者（`pack --role proof`）以“有罪推定”重建论证并用 `bound`/`crypto`/`lattice`/`formal` 复算（含 `forking`/`multi_instance`/`qrom_o2h`/`renyi` 逐跳瓶颈归因与 `vacuous` 检测）。若发现不可修复的致命漏洞，标记 `"pass": false, "fatal": true`，自动短路跳过该路线的反例审查。
@@ -40,7 +40,7 @@
 
 ## 如何判断是否需要再次派发
 
-`suggested_routes` 是建议数量，协调器结合题面决定实际路线。只有首轮建议一条路线、无未决疑点、无有效 L/X/C/D、无过程指令且子目标均为开放状态时，计划才会建议直接签发。若实际增加路线，仍需逐路生成简报。
+`suggested_routes` 是可用路线列表，须排除复盘后仍暂停的路线。`plan_next_round` 可直接筹备 `begin`。收到 `summarizer` 任务时，按实际路线补齐简报。检查 `retry_requirements`，必要时在 `begin.differences` 逐项说明本轮实质区别。
 
 结算时，调度器依据当轮技术结果、未决疑点和此前连续停滞次数决定是否加入顾问。查新、账本或人工核查随后发现的新问题由协调器补派。研究顾问在技术步骤完成后可读取本轮报告。连续停滞诊断和写作前多主张择优另按阶段执行。
 
@@ -61,4 +61,12 @@
 
 在 `L.component` 登记 `kind`、`scope`、`locator` 和 `error`。联合主张的 `C.components` 引用至少两个已审 L 或 X，须列为直接依赖。用 `repair-scope` 和一个或多个 `--id` 预览影响范围，再决定撤回与重验顺序。
 
-`pack` 返回规范摘要、`suggested_task_id` 与尝试号。回执可报告整数 `seconds`、`tokens`、`cached_tokens`、`reasoning_tokens`。用 `metrics` 区分实际回执、已派发次数、计划输入字节和按摘要统计的重复字节。未登记用量保持未知。
+`pack` 返回规范摘要、`suggested_task_id` 与尝试号。按[缓存与任务补件](state-tools.md#contract-10-缓存与任务补件)分别记录任务包、文件和实际 Token 用量。缺失的模型回执保持未知。
+
+严格按 plan/pack 的 model_tier 派发。deep 用于 researcher、proof、adversary、cross、novelty、writer 和正确性与新颖性盲审。standard 用于 scout、venue、outline 和写作盲审。fast 用于 summarizer、reproducer、policy、outline_review、visual-reviewer、fit 和 auditor。宿主缺档时记录限制并保留独立复核。所有已就绪且无依赖的任务一次并行派发，包括四路盲审、可独立进行的最终查新与价值复核、不同路线就绪的 proof 和 adversary。同一路线保留致命错误短路，避免无效消耗。隔离上下文，仅按 rev 顺序提交。
+
+按[工具手册](state-tools.md)的 contract 7 规则汇总失败原因。优先结构化 failures，读取 plan.retry_requirements 和 suggested_routes。第三次连续失败时只复盘受影响路线，按共享原因合并材料。保持暂停时不重复派发同一复盘，恢复须独立报告及新依据。
+
+任务补件按[工具手册](state-tools.md)经协调器办理。先读摘要与必要输入，原始证据不足时列出路径和具体核对目的。初始白名单外的内容不得通过补件取得。补件记录独立追加，不消耗研究轮次，不携带其他角色的作答。回执可分别记录 input_tokens 与 output_tokens。
+
+中断后按[工具手册](state-tools.md)先查 tasks、recover 和 plan.resume。已有返回材料时延续原任务，不重新派发。超时检查采用日志带时区的时间，续租须在原期限内。清理任务前核对项目版本和输入，返回材料只在独立复核后显式提交。

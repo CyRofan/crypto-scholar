@@ -2,6 +2,7 @@
 
 from checks import FINAL, REFEREES, identifier, require, string
 
+from .failures import failure_pack
 from .state import (
     CURRENT_CONTRACT,
     MAX_DIRECTIVES,
@@ -68,6 +69,10 @@ def _prioritize_draft_deps(s, packet, r, drafts):
     packet["context"]["allowed_deps"] = sorted(allowed)
     paths = {d["file"] for d in drafts} | set(allowed.values()) | {_topic_file(s, r["topic"])}
     packet["allowed_files"] = [path for path in packet["allowed_files"] if path in paths]
+    for key in allowed:
+        if key.startswith("X"):
+            for field in ("script", "baseline_config"):
+                _add_file(packet, s["nodes"][key].get("experiment", {}).get(field))
     if packet["scope"]:
         packet["scope"].pop("references", None)
 
@@ -188,6 +193,8 @@ def _pack_researcher(s, packet, *, round_id, route, **kwargs):
         "dead_ends": dead_ends,
         "subgoals": _subgoals_view(s),
         "prover_directives": list(s["directives"]["prover"]),
+        "retry_differences": {key: value for key, value in r.get("differences", {}).items()
+                              if route in s["failures"][key]["routes"]},
         "recent_failure_modes": [
             {"round": old["id"], "modes": old.get("failure_modes", [])}
             for old in past
@@ -545,6 +552,26 @@ def _pack_editor(s, packet, *, target, **kwargs):
     return packet
 
 
+def _pack_mechanical(s, packet, *, role, target, **kwargs):
+    if role == "visual-reviewer":
+        require(s["phase"] == "writing" and target and target.lower().endswith(".pdf"), "指定本版 PDF")
+        _add_file(packet, target)
+        packet["context"] = dict(pdf=target, page_limit=s["venue"]["policy"]["pages"])
+    else:
+        key = identifier(target, "X")
+        node = s["nodes"].get(key)
+        require(node and not node.get("withdrawn") and node.get("experiment"), "缺有效复跑入口")
+        for field in ("script", "input", "output"):
+            _add_file(packet, node["experiment"][field])
+        _add_file(packet, node["experiment"].get("baseline_config"))
+        packet["context"] = dict(id=key, experiment=node["experiment"])
+        packet["excluded_contexts"] = [node["author"]]
+    packet["scope"] = None
+    packet["profile_checklist"] = []
+    packet["domain_guides"] = []
+    return packet
+
+
 def _pack_design(s, packet, *, role, **kwargs):
     _attach_venue_meta(s, packet, include_venue_files=True, include_outline_files=True)
     require(s.get("venue"), "需要锁定目标")
@@ -568,15 +595,22 @@ def _pack_writer(s, packet, **kwargs):
     _add_file(packet, s["writing"]["file"])
     claims = s["writing"]["claims"]
     dep_ids = _closure_deps(s, claims)
+    protocols = {}
     for dep in dep_ids:
-        _add_file(packet, s["nodes"][dep].get("file"))
+        node = s["nodes"][dep]
+        _add_file(packet, node.get("file"))
+        exp = node.get("experiment", {})
+        if exp.get("measurement"):
+            protocols[dep] = {k: exp[k] for k in ("measurement", "metric", "unit", "aggregation", "repetitions")}
+            _add_file(packet, exp["baseline_config"])
+            _add_file(packet, exp["output"])
 
     prior_reviews = []
     previous = None
     # On revision, attach ONLY the latest matching manuscript + its reviews (avoid re-sending M01..Mk history!).
-    if s["revisions"]:
+    if s.get("revision_base"):
         for mid, node in reversed(s["nodes"].items()):
-            if mid.startswith("M") and not node.get("withdrawn"):
+            if mid == s["revision_base"] and not node.get("withdrawn"):
                 if (
                     node.get("reviews")
                     and node.get("venue") == s["writing"].get("venue")
@@ -606,6 +640,7 @@ def _pack_writer(s, packet, **kwargs):
         "subgoals": _subgoals_view(s),
         "revisions_used": s["revisions"],
         "max_revisions": s["config"]["max_revisions"],
+        "experiment_protocols": protocols,
         "prior_reviews": prior_reviews,
         "revision_base": previous,
     }
@@ -633,7 +668,14 @@ def _pack_referee_or_auditor(s, packet, *, role, target, referee_role, **kwargs)
     else:  # correctness / novelty / unspecified referee
         _attach_venue_meta(s, packet, include_venue_files=False, include_outline_files=False)
 
-    _add_file(packet, node["pdf"])
+    if role == "auditor" or referee_role == "novelty":
+        for source, review in s.get("source_reviews", {}).items():
+            if set(review["affected_claims"]).intersection(node["deps"]) and public_source(s, source):
+                _add_file(packet, s["nodes"][source]["file"])
+                if role == "auditor":
+                    _add_file(packet, review["report"]["file"])
+    if referee_role != "fit":
+        _add_file(packet, node["pdf"])
     _add_file(packet, node["source"])
     if s["writing"] and (role == "auditor" or referee_role == "fit"):
         _add_file(packet, s["writing"]["file"])
@@ -644,6 +686,9 @@ def _pack_referee_or_auditor(s, packet, *, role, target, referee_role, **kwargs)
         if role == "auditor":
             _add_file(packet, item.get("file"))
         elif referee_role == "correctness" and dep[0] in "CLX":
+            if dep.startswith("C"):
+                steps = s["rounds"].get(item.get("round"), {}).get("steps", {})
+                _add_file(packet, steps.get(item.get("route", "") + ".proof", {}).get("file"))
             _add_file(packet, item.get("file"))
         elif referee_role == "novelty" and dep[0] in "CS":
             if dep[0] == "C" or public_source(s, dep):
@@ -653,7 +698,7 @@ def _pack_referee_or_auditor(s, packet, *, role, target, referee_role, **kwargs)
         if dep.startswith("X") and (role == "auditor" or referee_role == "correctness"):
             for path in item["raw"]:
                 _add_file(packet, path)
-            for field in ("script", "input", "output"):
+            for field in ("script", "input", "output", "baseline_config"):
                 _add_file(packet, item.get("experiment", {}).get(field))
             _add_file(packet, item["reproduction"]["file"])
 
@@ -672,7 +717,7 @@ def _pack_referee_or_auditor(s, packet, *, role, target, referee_role, **kwargs)
         for path in node["preflight"]["checked"]:
             if role == "auditor":
                 _add_file(packet, path)
-            elif referee_role in ("fit", "writing", "correctness", "novelty", None) and path.lower().endswith(
+            elif referee_role != "fit" and path.lower().endswith(
                 (".tex", ".bib")
             ):
                 _add_file(packet, path)
@@ -693,18 +738,27 @@ def _pack_referee_or_auditor(s, packet, *, role, target, referee_role, **kwargs)
             "referee_role": referee_role,
             "target_venue": (s["writing"] or {}).get("target"),
             "claims": [k for k in node["deps"] if k.startswith("C")],
-            "active_deps": dep_ids,
-            "ledger_cards": ledger_cards(s, "CLX" if referee_role == "correctness" else "CS", topic=topic_id),
         }
+        if referee_role not in ("fit", "writing"):
+            ctx["active_deps"] = dep_ids
+            cards = ledger_cards(s, "CLX" if referee_role == "correctness" else "CS", topic=topic_id)
+            ctx["ledger_cards"] = [card for card in cards if card["id"] in dep_ids]
+        else:
+            packet["scope"] = None
+            packet["profile_checklist"] = []
+            packet["domain_guides"] = []
         if node.get("revision_diff"):
             ctx["revision_diff"] = node["revision_diff"]
+            if node["preflight"].get("responses"):
+                ctx["responses"] = node["preflight"]["responses"]
+                _add_file(packet, ctx["responses"])
         packet["context"] = ctx
     else:
         eff = effective_reviews(node)
         for rev in eff.values():
             _add_file(packet, rev["report"]["file"])
-        for _, dnode in _active_nodes(s, "D", topic=topic_id):
-            _add_file(packet, dnode["file"])
+        if node.get("preflight", {}).get("responses"):
+            _add_file(packet, node["preflight"]["responses"])
         packet["context"] = {
             "manuscript": mid,
             "target_venue": (s["writing"] or {}).get("target"),
@@ -720,6 +774,19 @@ def _pack_referee_or_auditor(s, packet, *, role, target, referee_role, **kwargs)
             },
             "revision_diff": node.get("revision_diff"),
             "required_checks": list(FINAL),
+        }
+        packet["context"]["primary_inputs"] = [node["pdf"], node["source"]]
+        if node.get("preflight"):
+            packet["context"]["primary_inputs"].append(node["preflight"]["mapping"])
+    diagnostics = node.get("preflight", {}).get("diagnostics", {})
+    packet["context"]["summary"] = {k: diagnostics[k] for k in
+        ("pages", "counted_pages", "pdf_author_clear", "warning_count", "citations", "labels") if k in diagnostics}
+    if role == "auditor":
+        packet["context"]["summary"].update({k:diagnostics[k] for k in
+            ("coverage", "visual_coverage", "visual_priority_pages", "checked_pages", "pdf_sha256") if k in diagnostics})
+    if role == "auditor" or referee_role == "correctness":
+        packet["context"]["reruns"] = {
+            dep: dict(ok=v["ok"], actual=v.get("actual")) for dep, v in s.get("reruns", {}).items() if dep in dep_ids
         }
     return packet
 
@@ -754,6 +821,7 @@ def _pack_lemma(s, packet, *, target, **kwargs):
 
 
 PACK_BUILDERS = {
+    "failure-reviewer": failure_pack,
     "significance": _pack_significance,
     "scout": _pack_scout,
     "summarizer": _pack_summarizer,
@@ -768,6 +836,8 @@ PACK_BUILDERS = {
     "venue": _pack_venue,
     "policy": _pack_policy,
     "editor": _pack_editor,
+    "visual-reviewer": _pack_mechanical,
+    "reproducer": _pack_mechanical,
     "style": _pack_design,
     "outline": _pack_design,
     "outline_review": _pack_design,
@@ -820,3 +890,18 @@ def build_pack(s, role, *, round_id=None, route=None, target=None, referee_role=
         target=target,
         referee_role=referee_role,
     )
+
+
+def deferred_paths(packet):
+    """Partition only after full role isolation and evidence checks."""
+    ctx = packet["context"]
+    role = packet["role"]
+    if role == "auditor":
+        primary = set(ctx["primary_inputs"])
+        return [name for name in packet["allowed_files"] if name not in primary]
+    if role == "summarizer":
+        evidence = {card["file"] for card in ctx["ledger_cards"]}
+        return [name for name in packet["allowed_files"] if name in evidence]
+    if role == "referee" and ctx.get("referee_role") == "writing":
+        return [name for name in packet["allowed_files"] if name.lower().endswith(".bib")]
+    return []

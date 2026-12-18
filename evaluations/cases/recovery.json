@@ -1,0 +1,44 @@
+[
+  {
+    "id": "recovery-01",
+    "input": {
+      "elapsed": 15,
+      "action": "retry"
+    }
+  },
+  {
+    "id": "recovery-02",
+    "input": {
+      "elapsed": 90,
+      "action": "retry"
+    }
+  },
+  {
+    "id": "recovery-03",
+    "input": {
+      "elapsed": 5,
+      "action": "resume"
+    }
+  },
+  {
+    "id": "recovery-04",
+    "input": {
+      "elapsed": 30,
+      "action": "retry"
+    }
+  },
+  {
+    "id": "recovery-05",
+    "input": {
+      "elapsed": 30,
+      "action": "resume"
+    }
+  },
+  {
+    "id": "recovery-06",
+    "input": {
+      "elapsed": 31,
+      "action": "resume"
+    }
+  }
+]

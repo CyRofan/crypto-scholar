@@ -126,4 +126,17 @@ __all__ = [
     "valid_tolerance",
     "validate_crypto_contract",
     "venue_policy",
+    "audit_assumptions",
+    "audit_experiment",
+    "audit_claims",
+    "discourse_audit",
+    "de_ai_hygiene",
+    "advise_venue",
 ]
+
+from .assumption_registry import audit_assumptions
+from .experiment_audit import audit_experiment
+from .claim_trace import audit_claims
+from .discourse_audit import discourse_audit
+from .writing_hygiene import de_ai_hygiene
+from .novelty_venue import advise_venue

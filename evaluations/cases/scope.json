@@ -1,0 +1,72 @@
+[
+  {
+    "id": "scope-01",
+    "input": {
+      "parameters": {
+        "size": [
+          1,
+          8
+        ]
+      }
+    }
+  },
+  {
+    "id": "scope-02",
+    "input": {
+      "parameters": {
+        "size": [
+          2,
+          9
+        ]
+      }
+    }
+  },
+  {
+    "id": "scope-03",
+    "input": {}
+  },
+  {
+    "id": "scope-04",
+    "input": {
+      "parameters": {
+        "size": [
+          4,
+          4
+        ]
+      }
+    }
+  },
+  {
+    "id": "scope-05",
+    "input": {
+      "exceptions": []
+    }
+  },
+  {
+    "id": "scope-06",
+    "input": {
+      "parameters": {
+        "size": [
+          3,
+          6
+        ]
+      }
+    }
+  },
+  {
+    "id": "scope-07",
+    "input": {
+      "quantifiers": {
+        "n": "exists"
+      }
+    }
+  },
+  {
+    "id": "scope-08",
+    "input": {
+      "symbols": {
+        "n": "time"
+      }
+    }
+  }
+]

@@ -202,7 +202,7 @@ class TestCryptoChecks(unittest.TestCase):
             )
             prose = (
                 r"\documentclass{article}\begin{document}"
-                r"\section{Introduction}In this paper, we establish bound $2^{-128}$~\cite{ref1}."
+                r"\section{Introduction}Here, we prove bound $2^{-128}$~\cite{ref1}."
                 r"\begin{theorem}\label{thm:main}Advantage $\le 2^{-128}$.\end{theorem}"
                 r"\end{document}"
             )

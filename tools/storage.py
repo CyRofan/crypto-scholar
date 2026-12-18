@@ -25,7 +25,7 @@ from engine import (
 JOURNAL = ".harness.json"
 VIEW = "STATE.md"
 FORMAT = 1
-SUPPORTED_CONTRACTS = (1, 2, 3, 4, 5)
+SUPPORTED_CONTRACTS = tuple(range(1, 12))
 REFERENCE_TYPES = {".pdf", ".md", ".txt", ".tex", ".bib", ".docx", ".html", ".htm", ".epub", ".rtf"}
 
 
@@ -374,7 +374,7 @@ def discover_references():
     return result
 
 
-def reference_actions(root, state, files, action, paths):
+def reference_actions(root, state, files, action, paths, preview=None):
     """Snapshot explicit inputs, then journal only normal register and scope events."""
     require(
         isinstance(action, dict) and action.get("op") == "scope", "--reference 只适用于单个 scope 事件"
@@ -438,6 +438,13 @@ def reference_actions(root, state, files, action, paths):
             if key not in refs:
                 refs.append(key)
         require(found, f"未找到可登记的参考文献 {path.name}")
+    if preview is not None:
+        for _, dest, fingerprint in copies:
+            if dest.exists() or dest.is_symlink():
+                require(not dest.is_symlink() and dest.is_file() and digest(dest) == fingerprint,
+                        "文献副本与原文不一致")
+            preview[dest.relative_to(root).as_posix()] = fingerprint
+        return events + [dict(action, references=refs)], skipped
     with tempfile.TemporaryDirectory(dir=sources) as staging:
         for item, dest, fingerprint in copies:
             if dest.exists() or dest.is_symlink():

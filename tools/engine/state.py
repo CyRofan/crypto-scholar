@@ -1,5 +1,6 @@
 """Workflow state model, constants, dependency graph helpers, ledger cards, and gate checks."""
 
+import math
 import re
 
 from checks import (
@@ -15,7 +16,7 @@ from checks import (
     strings,
 )
 
-CURRENT_CONTRACT = 5
+CURRENT_CONTRACT = 11
 MAX_DIRECTIVES = 8
 
 PHASE = {
@@ -36,6 +37,7 @@ PERSPECTIVES = ("problem", "construction", "theory", "engineering")
 MISSING_COMMITMENT = "须明确给出覆盖完整选题承诺的主张，或补做独立价值评估"
 
 ROLE_PROMPTS = {
+    "failure-reviewer": "prompts/verification/failure-reviewer.md",
     "significance": "prompts/discovery/significance-reviewer.md",
     "scout": "prompts/discovery/topic-scout.md",
     "summarizer": "prompts/research/summarizer.md",
@@ -51,6 +53,8 @@ ROLE_PROMPTS = {
     "venue": "prompts/writing/venue-analyst.md",
     "style": "prompts/writing/literature-style-analyst.md",
     "editor": "prompts/writing/academic-editor.md",
+    "visual-reviewer": "prompts/writing/visual-reviewer.md",
+    "reproducer": "prompts/research/reproducer.md",
     "policy": "prompts/review/policy-reviewer.md",
     "outline": "prompts/writing/outline-designer.md",
     "outline_review": "prompts/review/outline-reviewer.md",
@@ -61,6 +65,7 @@ ROLE_PROMPTS = {
 
 # Cost-aware model tier recommendations (host agent may map to its available model tiers).
 MODEL_TIERS = {
+    "failure-reviewer": "deep",
     "researcher": "deep",
     "proof": "deep",
     "adversary": "deep",
@@ -72,8 +77,10 @@ MODEL_TIERS = {
     "experimenter": "standard",
     "venue": "standard",
     "outline": "standard",
-    "writer": "standard",
-    "auditor": "standard",
+    "writer": "deep",
+    "auditor": "fast",
+    "visual-reviewer": "fast",
+    "reproducer": "fast",
     "summarizer": "fast",
     "ledger": "fast",
     "significance": "fast",
@@ -86,7 +93,7 @@ MODEL_TIERS = {
 REFEREE_MODEL_TIERS = {
     "correctness": "deep",
     "novelty": "deep",
-    "fit": "standard",
+    "fit": "fast",
     "writing": "standard",
 }
 
@@ -300,7 +307,7 @@ def question(s, key, detail):
 def valid(s, ids, kinds):
     for key in ids:
         identifier(key, kinds)
-        require(key in s["nodes"] and not s["nodes"][key].get("withdrawn"), f"依赖无效或未登记 {key}")
+        require(key in s["nodes"] and not s["nodes"][key].get("withdrawn"), f"依赖无效或未登记 {key}", "E_EVIDENCE_DEPENDENCY", field="deps", received=key)
 
 
 def publish_node(s, key, deps, data):
@@ -450,6 +457,8 @@ def ledger_cards(s, kinds="SLXCD", topic=None):
                 card["modes"] = node["modes"]
         if node.get("crypto_contract"):
             cc = node["crypto_contract"]
+            if node.get("applicability"):
+                card["applicability"] = node["applicability"]
             card["contract"] = {
                 "model": cc["model"],
                 "assumptions": cc["assumptions"],
@@ -518,7 +527,7 @@ def check_outline(sections, venue, *, state=None):
     )
     claims = set()
     pages = 0
-    for part in sections:
+    for index, part in enumerate(sections):
         details = "question definitions conclusion references evidence"
         fields(part, "title pages claims required rules", details)
         string(part["title"], "title")
@@ -532,7 +541,10 @@ def check_outline(sections, venue, *, state=None):
             require(set(deps) <= set(_closure_deps(state, venue["claims"])), "章节证据超出主张依赖")
             for cid in part["claims"]:
                 require(cid in deps, "贡献缺少对应证据")
-        require(type(part["pages"]) is int and part["pages"] > 0, "页数预算无效")
+        require(type(part["pages"]) is int and part["pages"] > 0, "pages 须为正整数",
+                "E_OUTLINE_INVALID_PAGES", field=f"sections[{index}].pages", expected="positive integer",
+                received=part["pages"] if type(part["pages"]) is float and math.isfinite(part["pages"])
+                or type(part["pages"]) in (int, bool) else type(part["pages"]).__name__)
         pages += part["pages"]
         require(
             type(part["required"]) is bool
@@ -554,6 +566,9 @@ def research_gate(s, claims, contract=CURRENT_CONTRACT):
     topic = (s["selection"] or {}).get("topic")
     if not topic or not claims or s["active"] or unresolved(s):
         errors.append("需要当前主张、结算轮次并解除疑点")
+    if contract >= 6:
+        from .sources import blockers
+        errors.extend(blockers(s, claims))
     covered = set(_closure_deps(s, claims))
     for dep in covered:
         if dep.startswith("X") and not s["nodes"][dep].get("experiment"):
@@ -634,6 +649,7 @@ def validate_proposal(packet, proposed):
         "outline_review": ("outline_review", "version", packet.get("outline_version")),
         "review": ("referee", "id", context.get("manuscript")),
         "finish": ("auditor", "id", context.get("manuscript")),
+        "failure_review": ("failure-reviewer", "id", context.get("id")),
     }
     if op in bindings:
         role, field, expected = bindings[op]
@@ -683,7 +699,7 @@ def task_usage(s):
             dict(
                 tasks=0,
                 retries=0,
-                failed=0,
+                failed=0, expired=0, cancelled=0, superseded=0,
                 receipts=0,
                 tokens=None,
                 seconds=None,
@@ -695,21 +711,40 @@ def task_usage(s):
                 reasoning_tokens_reported=0,
                 dispatched=0,
                 planned_input_bytes=0,
+                total_input_bytes=0,
+                unique_input_bytes=0,
+                expanded_input_bytes=0,
+                expansions=0,
+                input_tokens=None, output_tokens=None,
+                input_tokens_reported=0, output_tokens_reported=0,
+                pack_bytes=0,
                 repeated_input_bytes=0,
             ),
         )
         group["tasks"] += 1
         group["retries"] += int(task["attempt"] > 1)
         group["failed"] += int(task["status"] in ("failed", "invalid"))
+        if task["status"] in ("expired", "cancelled", "superseded"):
+            group[task["status"]] += 1
         receipt = task.get("receipt", {})
         group["receipts"] += int(bool(receipt))
         group["dispatched"] += int(task.get("dispatched", False))
-        for sha, size in task.get("resources", {}).items():
-            group["planned_input_bytes"] += size
+        group["pack_bytes"] += task.get("pack_bytes", 0)
+        expansions = task.get("expansions", [])
+        group["expansions"] += len(expansions)
+        group["expanded_input_bytes"] += sum(row["size"] for row in expansions)
+        resources = task.get("resources", {})
+        inputs = [(sha, resources[sha]) for sha in task.get("resource_hashes", resources)]
+        group["planned_input_bytes"] += sum(size for _, size in inputs)
+        inputs.extend((row["sha256"], row["size"]) for row in expansions)
+        for sha, size in inputs:
+            group["total_input_bytes"] += size
             if sha in seen:
                 group["repeated_input_bytes"] += size
+            else:
+                group["unique_input_bytes"] += size
             seen.add(sha)
-        for field in ("seconds", "tokens", "cached_tokens", "reasoning_tokens"):
+        for field in ("seconds", "tokens", "cached_tokens", "reasoning_tokens", "input_tokens", "output_tokens"):
             if type(receipt.get(field)) is int and receipt[field] >= 0:
                 group[field] = (group[field] or 0) + receipt[field]
                 group[field + "_reported"] += 1

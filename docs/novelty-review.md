@@ -50,3 +50,7 @@
 | 在已完成审查范围内未发现覆盖 | 保留检索日期、范围、最接近结果及差异，允许推进 |
 
 首次选题、主结果形成、定稿前均复查。修改关键假设、更新基线、发现勘误或出现新论文时立即重开受影响项。最终报告分别列明已证覆盖链、失效链和仍未知的链。
+
+register S 的 access_level 默认为 full_pdf，受限时填 abstract_only。verify.reading_queue 与 finish.delivery.reading_queue 仅供作者，在 summary.md 列出，禁止进入正文。研究阶段运行 library-attach <proj> --source S07@1 --pdf references/2026-1708.pdf。挂载仅冻结新版本，旧摘要不自动升级为已读。按 affected_claims 独立补读、增量查新、升版引用并检查依赖后撤回失效版本。
+
+补读按 [contract 6 工具手册](state-tools.md) 经 source_review 独立确认。abstract_only → fulltext_attached → fulltext_reviewed → impact_resolved。全文挂载、查新及影响判定分开记录。新增受影响主张或撤回全文会重新检查义务。

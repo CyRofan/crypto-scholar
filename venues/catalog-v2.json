@@ -1,0 +1,270 @@
+{
+  "CRYPTO": {
+    "template": "llncs",
+    "pages": 30,
+    "anonymous": true,
+    "focus": "原创理论或强构造与紧致归约",
+    "slug": "crypto",
+    "group": "flagship",
+    "domains": [
+      "foundations",
+      "public-key",
+      "protocols",
+      "symmetric"
+    ],
+    "innovation": 95,
+    "depth": 95,
+    "kind": "conference"
+  },
+  "EUROCRYPT": {
+    "template": "llncs",
+    "pages": 30,
+    "anonymous": true,
+    "focus": "原创理论或强构造与紧致归约",
+    "slug": "eurocrypt",
+    "group": "flagship",
+    "domains": [
+      "protocols",
+      "foundations",
+      "public-key",
+      "symmetric"
+    ],
+    "innovation": 95,
+    "depth": 95,
+    "kind": "conference"
+  },
+  "ASIACRYPT": {
+    "template": "llncs",
+    "pages": 30,
+    "anonymous": true,
+    "focus": "原创理论或强构造与紧致归约",
+    "slug": "asiacrypt",
+    "group": "flagship",
+    "domains": [
+      "public-key",
+      "symmetric",
+      "protocols",
+      "foundations"
+    ],
+    "innovation": 95,
+    "depth": 95,
+    "kind": "conference"
+  },
+  "PKC": {
+    "template": "llncs",
+    "pages": 25,
+    "anonymous": true,
+    "focus": "专题构造、参数或归约改进",
+    "slug": "pkc",
+    "group": "specialist",
+    "domains": [
+      "public-key"
+    ],
+    "innovation": 65,
+    "depth": 70,
+    "kind": "conference"
+  },
+  "PQCrypto": {
+    "template": "llncs",
+    "pages": 25,
+    "anonymous": true,
+    "focus": "专题构造、参数或归约改进",
+    "slug": "pqcrypto",
+    "group": "specialist",
+    "domains": [
+      "public-key",
+      "implementation"
+    ],
+    "innovation": 70,
+    "depth": 70,
+    "kind": "conference"
+  },
+  "CT-RSA": {
+    "template": "llncs",
+    "pages": 25,
+    "anonymous": true,
+    "focus": "专题构造、参数或归约改进",
+    "slug": "ct-rsa",
+    "group": "specialist",
+    "domains": [
+      "public-key",
+      "protocols",
+      "implementation"
+    ],
+    "innovation": 55,
+    "depth": 60,
+    "kind": "conference"
+  },
+  "ACNS": {
+    "template": "llncs",
+    "pages": 25,
+    "anonymous": true,
+    "focus": "专题构造、参数或归约改进",
+    "slug": "acns",
+    "group": "specialist",
+    "domains": [
+      "protocols",
+      "implementation",
+      "public-key"
+    ],
+    "innovation": 60,
+    "depth": 55,
+    "kind": "conference"
+  },
+  "SAC": {
+    "template": "llncs",
+    "pages": 25,
+    "anonymous": true,
+    "focus": "专题构造、参数或归约改进",
+    "slug": "sac",
+    "group": "specialist",
+    "domains": [
+      "symmetric",
+      "public-key"
+    ],
+    "innovation": 55,
+    "depth": 60,
+    "kind": "conference"
+  },
+  "FSE/ToSC": {
+    "template": "iacrtrans",
+    "pages": 30,
+    "anonymous": true,
+    "focus": "对称密码分析与设计",
+    "slug": "tosc",
+    "group": "specialist",
+    "domains": [
+      "symmetric"
+    ],
+    "innovation": 75,
+    "depth": 75,
+    "kind": "journal"
+  },
+  "CHES/TCHES": {
+    "template": "iacrtrans",
+    "pages": 30,
+    "anonymous": true,
+    "focus": "可复现实测实现",
+    "slug": "tches",
+    "group": "implementation",
+    "domains": [
+      "implementation",
+      "symmetric",
+      "public-key"
+    ],
+    "innovation": 75,
+    "depth": 45,
+    "kind": "journal"
+  },
+  "CCS": {
+    "template": "acmart",
+    "pages": 12,
+    "anonymous": true,
+    "focus": "端到端系统实测",
+    "slug": "ccs",
+    "group": "system",
+    "domains": [
+      "implementation",
+      "protocols"
+    ],
+    "innovation": 90,
+    "depth": 50,
+    "kind": "conference"
+  },
+  "IEEE S&P": {
+    "template": "IEEEtran",
+    "pages": 13,
+    "anonymous": true,
+    "focus": "系统安全实测",
+    "slug": "ieee-sp",
+    "group": "system",
+    "domains": [
+      "protocols",
+      "implementation"
+    ],
+    "innovation": 95,
+    "depth": 55,
+    "kind": "conference"
+  },
+  "NDSS": {
+    "template": "IEEEtran",
+    "pages": 13,
+    "anonymous": true,
+    "focus": "系统安全实测",
+    "slug": "ndss",
+    "group": "system",
+    "domains": [
+      "protocols",
+      "implementation"
+    ],
+    "innovation": 80,
+    "depth": 40,
+    "kind": "conference"
+  },
+  "USENIX Security": {
+    "template": "article",
+    "pages": 13,
+    "anonymous": true,
+    "focus": "真实系统验证",
+    "slug": "usenix-security",
+    "group": "system",
+    "domains": [
+      "implementation",
+      "protocols"
+    ],
+    "innovation": 85,
+    "depth": 40,
+    "kind": "conference",
+    "package": "usenix2019_v3"
+  },
+  "Journal of Cryptology": {
+    "template": "sn-jnl",
+    "pages": 60,
+    "anonymous": false,
+    "focus": "完整理论与长证明",
+    "slug": "joc",
+    "group": "journal",
+    "domains": [
+      "foundations",
+      "public-key",
+      "protocols",
+      "symmetric"
+    ],
+    "innovation": 95,
+    "depth": 100,
+    "kind": "journal"
+  },
+  "Designs, Codes and Cryptography": {
+    "template": "sn-jnl",
+    "pages": 60,
+    "anonymous": false,
+    "focus": "完整理论与长证明",
+    "slug": "dcc",
+    "group": "journal",
+    "domains": [
+      "foundations",
+      "symmetric",
+      "public-key"
+    ],
+    "innovation": 60,
+    "depth": 70,
+    "kind": "journal"
+  },
+  "IEEE TIFS": {
+    "template": "IEEEtran",
+    "pages": 14,
+    "anonymous": false,
+    "focus": "信息安全与实现评估",
+    "slug": "tifs",
+    "group": "journal",
+    "domains": [
+      "implementation",
+      "protocols",
+      "symmetric",
+      "public-key"
+    ],
+    "innovation": 70,
+    "depth": 60,
+    "kind": "journal"
+  }
+}

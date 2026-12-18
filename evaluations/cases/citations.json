@@ -1,0 +1,50 @@
+[
+  {
+    "id": "citations-01",
+    "input": {
+      "fragment": "\\cite{alpha,beta}"
+    }
+  },
+  {
+    "id": "citations-02",
+    "input": {
+      "fragment": "\\ref{missing}"
+    }
+  },
+  {
+    "id": "citations-03",
+    "input": {
+      "fragment": "\\ref{main}"
+    }
+  },
+  {
+    "id": "citations-04",
+    "input": {
+      "fragment": "\\citep{beta}"
+    }
+  },
+  {
+    "id": "citations-05",
+    "input": {
+      "fragment": "\\cite{alpha,gamma}"
+    }
+  },
+  {
+    "id": "citations-06",
+    "input": {
+      "fragment": "\\eqref{eq:absent}"
+    }
+  },
+  {
+    "id": "citations-07",
+    "input": {
+      "fragment": "\\cite{alpha}"
+    }
+  },
+  {
+    "id": "citations-08",
+    "input": {
+      "fragment": "\\cite{absent}"
+    }
+  }
+]

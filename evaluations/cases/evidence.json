@@ -1,0 +1,69 @@
+[
+  {
+    "id": "evidence-01",
+    "input": {
+      "label": "missing"
+    }
+  },
+  {
+    "id": "evidence-02",
+    "input": {}
+  },
+  {
+    "id": "evidence-03",
+    "input": {
+      "locations": [
+        "Introduction",
+        "section-1"
+      ]
+    }
+  },
+  {
+    "id": "evidence-04",
+    "input": {
+      "evidence": []
+    }
+  },
+  {
+    "id": "evidence-05",
+    "input": {
+      "locations": [
+        "Conclusion"
+      ]
+    }
+  },
+  {
+    "id": "evidence-06",
+    "input": {
+      "type": "lemma"
+    }
+  },
+  {
+    "id": "evidence-07",
+    "input": {
+      "locations": [
+        "section-1"
+      ]
+    }
+  },
+  {
+    "id": "evidence-08",
+    "input": {
+      "assumptions": []
+    }
+  },
+  {
+    "id": "evidence-09",
+    "input": {
+      "node": "C02@1"
+    }
+  },
+  {
+    "id": "evidence-10",
+    "input": {
+      "evidence": [
+        "L01@2"
+      ]
+    }
+  }
+]

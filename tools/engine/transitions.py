@@ -1,4 +1,4 @@
-"""Table-driven replayable state transitions supporting contract 1–5 (fail-fast, crypto contracts, incremental revise)."""
+"""Table-driven replayable state transitions supporting contract 1–11 (fail-fast, crypto contracts, incremental revise)."""
 
 import re
 from datetime import datetime
@@ -25,6 +25,8 @@ from checks import (
     venue_policy,
 )
 
+from .failures import check_retry, close_failures, paused_routes, review_failure
+from .leases import ACTIVE, CLOSED, DEFAULT_SECONDS, expired, renew, start_lease
 from .state import (
     AUTONOMY_MODES,
     CURRENT_CONTRACT,
@@ -73,8 +75,10 @@ def register(s, a, seal, *, replay=False, contract=CURRENT_CONTRACT):
     kind = key[0]
     summary_opt = " summary" if contract >= 5 else ""
     contract_opt = " crypto_contract" if contract >= 5 else ""
+    if contract >= 7:
+        contract_opt += " applicability"
     extras = {
-        "S": ("location", "kind" + summary_opt),
+        "S": ("location", "kind access_level" + summary_opt + (" previous" if contract >= 6 else "")),
         "L": ("author verification", "from_round from_route component" + summary_opt + contract_opt),
         "X": ("author reproduction raw", "experiment" + summary_opt),
         "C": ("round route novelty performance", "numeric_assertions covers components" + summary_opt + contract_opt),
@@ -94,6 +98,16 @@ def register(s, a, seal, *, replay=False, contract=CURRENT_CONTRACT):
         validated_cc = validate_crypto_contract(a["crypto_contract"])
 
     if kind == "S":
+        require(a.get("access_level", "full_pdf") in ("full_pdf", "abstract_only"), "来源访问级别无效")
+        if "previous" in a:
+            prev = identifier(a["previous"], "S")
+            valid(s, [prev], "S")
+            stem, version = prev.split("@")
+            old = s["nodes"][prev]
+            require(key == f"{stem}@{int(version)+1}" and old.get("access_level") == "abstract_only"
+                    and a.get("access_level") == "full_pdf" and a["file"].lower().endswith(".pdf")
+                    and a["location"] == old["location"] and deps == old["deps"]
+                    and a.get("kind", "public") == old.get("kind", "public"), "补读来源版本或元数据不符")
         string(a["location"], "location")
         require(a.get("kind", "public") in ("public", "draft", "review", "experiment"), "来源类别无效")
     elif kind in ("L", "X"):
@@ -123,15 +137,21 @@ def register(s, a, seal, *, replay=False, contract=CURRENT_CONTRACT):
         if kind == "X":
             if "experiment" in a:
                 exp = a["experiment"]
-                fields(exp, "script input output seed environment tolerance")
+                if contract >= 7 and "measurement" in exp:
+                    from crypto_checks.experiment_audit import validate_protocol
+                    validate_protocol(exp)
+                    seal(exp["baseline_config"])
+                else:
+                    fields(exp, "script input output seed environment tolerance", "mode")
+                    string(exp["environment"], "environment")
+                require("mode" not in exp or exp["mode"] == "kv_numeric", "实验比对模式无效")
                 require(
                     exp["script"].endswith(".py") and valid_tolerance(exp["tolerance"]),
                     "仅支持 Python，容差须为非负十进制字符串或 0",
                 )
                 for field in ("script", "input", "output"):
                     seal(exp[field])
-                for field in ("environment", "seed"):
-                    string(exp[field], field)
+                string(exp["seed"], "seed")
             for path in strings(a["raw"], "raw", 1):
                 require(path not in (a["file"], report["file"]), "原始数据不能是报告")
                 seal(path)
@@ -188,6 +208,9 @@ def register(s, a, seal, *, replay=False, contract=CURRENT_CONTRACT):
             )
         valid(s, audit["sources"], "S")
         seal(audit["file"])
+        if contract >= 7 and a.get("performance") is True:
+            for key_x in (k for k in deps if k.startswith("X")):
+                require(s["nodes"][key_x].get("experiment", {}).get("measurement"), f"{key_x} 缺实验比较协议")
         require(type(a["performance"]) is bool, "performance 须为布尔值")
         require(not a["performance"] or any(k.startswith("X") for k in deps), "性能主张缺少已复现的实验")
         deps = deps + audit["sources"]
@@ -226,6 +249,10 @@ def register(s, a, seal, *, replay=False, contract=CURRENT_CONTRACT):
         require(not compat_issues, "密码学契约冲突：" + "；".join(compat_issues))
         a = dict(a, crypto_contract=validated_cc)
 
+    if contract >= 7 and kind in "LC":
+        from crypto_checks.assumption_registry import audit_assumptions
+        audit = audit_assumptions({**s["nodes"], key: dict(a, deps=deps)}, [key])
+        require(audit["ok"], "、".join(audit["issues"]))
     publish_node(s, key, deps, a)
 
 
@@ -519,7 +546,12 @@ def _op_resolve(s, a, seal, *, replay, now, contract, checking_archives):
 
 
 def _op_task(s, a, seal, *, replay, now, contract, checking_archives):
-    _check_op(s, a, "task_id status input_digest", "request context attempt receipt reason resources")
+    optional = "request context attempt receipt reason resources"
+    if contract >= 10 and a.get("status") == "planned":
+        optional += " deferred pack_bytes resource_hashes"
+        if contract >= 11:
+            optional += " lease_seconds"
+    _check_op(s, a, "task_id status input_digest", optional)
     key = string(a["task_id"], "task_id")
     tasks = s.setdefault("tasks", {})
     status = a["status"]
@@ -534,11 +566,18 @@ def _op_task(s, a, seal, *, replay, now, contract, checking_archives):
         require(
             not any(
                 item["input_digest"] == a["input_digest"]
-                and (item["attempt"] >= a["attempt"] or item["status"] not in ("failed", "invalid"))
+                and (item["attempt"] >= a["attempt"] or item["status"] not in (CLOSED if contract >= 11 else ("failed", "invalid")))
                 for item in tasks.values()
             ),
             "任务重复",
         )
+        if contract >= 10:
+            require(type(a.get("pack_bytes")) is int and a["pack_bytes"] > 0, "缺任务包计量")
+            require(isinstance(a.get("resources"), dict) and isinstance(a.get("resource_hashes"), list)
+                    and set(a["resource_hashes"]) == set(a["resources"])
+                    and all(type(v) is int and v > 0 for v in a["resources"].values()), "任务输入计量无效")
+            require(isinstance(a.get("deferred"), dict)
+                    and all(re.fullmatch("[a-f0-9]{64}", sha) for sha in a["deferred"].values()), "补件摘要无效")
         if contract >= 3:
             require(not any(v["context"] == a["context"] for v in tasks.values()), "须使用新上下文")
             active = s.get("active") or {}
@@ -550,12 +589,27 @@ def _op_task(s, a, seal, *, replay, now, contract, checking_archives):
             )
         else:
             tasks[key] = dict(a)
+        if contract >= 11:
+            start_lease(tasks[key], now, a.get("lease_seconds", DEFAULT_SECONDS))
         return
 
     require(current["input_digest"] == a["input_digest"], "任务输入已变化")
     stages = ["planned", "dispatched", "running", "returned", "validated", "committed"]
     require(current["status"] in stages[:-1], "任务已关闭")
-    if status in ("failed", "invalid"):
+    if contract >= 11:
+        if status in ("cancelled", "superseded"):
+            require(current["status"] in ACTIVE, "已有回执，须先核验，不能自动取消或替代")
+        if status == "expired":
+            require(expired(current, now), "租约尚未到期")
+        elif status not in CLOSED:
+            require(not expired(current, now), "任务租约已过期，先执行 recover", "E_STATE_LEASE_EXPIRED", field="task_id", received=key)
+        if status in CLOSED:
+            fields(a, "op task_id status input_digest reason")
+        elif status == "returned":
+            fields(a, "op task_id status input_digest receipt")
+        else:
+            fields(a, "op task_id status input_digest")
+    if status in (CLOSED if contract >= 11 else ("failed", "invalid")):
         current["reason"] = string(a.get("reason"), "reason")
     else:
         require(status == stages[stages.index(current["status"]) + 1], "任务阶段错误")
@@ -564,7 +618,8 @@ def _op_task(s, a, seal, *, replay, now, contract, checking_archives):
         fields(
             receipt,
             "context verdict evidence_files limitations proposed_events",
-            "seconds tokens task_id target input_digest cached_tokens reasoning_tokens",
+            "seconds tokens task_id target input_digest cached_tokens reasoning_tokens"
+            + (" input_tokens output_tokens" if contract >= 10 else ""),
         )
         require(receipt["context"] == current["context"], "上下文冲突")
         string(receipt["verdict"], "verdict")
@@ -572,13 +627,14 @@ def _op_task(s, a, seal, *, replay, now, contract, checking_archives):
         if contract >= 3:
             require(
                 all(
-                    isinstance(e, dict) and e.get("op") not in ("task", "rerun")
+                    isinstance(e, dict) and e.get("op") not in (("task", "rerun", "pack_expand", "task_renew") if contract >= 11 else
+                                       ("task", "rerun", "pack_expand") if contract >= 10 else ("task", "rerun"))
                     for e in receipt["proposed_events"]
                 ),
                 "回执不能嵌套调度或脚本",
             )
             require(isinstance(receipt["limitations"], list), "限制须为列表")
-            for field in ("seconds", "tokens", "cached_tokens", "reasoning_tokens"):
+            for field in ("seconds", "tokens", "cached_tokens", "reasoning_tokens", "input_tokens", "output_tokens"):
                 if field in receipt:
                     require(type(receipt[field]) is int and receipt[field] >= 0, "用量须为非负整数")
         for path in strings(receipt["evidence_files"], "evidence_files", 1):
@@ -586,19 +642,45 @@ def _op_task(s, a, seal, *, replay, now, contract, checking_archives):
         current["receipt"] = receipt
     if contract >= 4 and status == "dispatched":
         current["dispatched"] = True
+    if contract >= 11:
+        if status in ACTIVE:
+            start_lease(current, now, current.get("lease_seconds", DEFAULT_SECONDS))
+        else:
+            current.pop("lease_until", None)
     current["status"] = status
 
 
+def _op_pack_expand(s, a, seal, *, contract, **kwargs):
+    require(contract >= 10, "补件事件需要 contract 10")
+    fields(a, "op task_id input_digest path reason sha256 size")
+    task = s.get("tasks", {}).get(a["task_id"])
+    require(task and task["status"] in ("dispatched", "running"), "仅已派发或运行中的任务可补件")
+    require(not expired(task, kwargs.get("now")), "任务租约已过期")
+    require(task["input_digest"] == a["input_digest"], "补件任务摘要不符")
+    path = string(a["path"], "path")
+    require(task.get("deferred", {}).get(path) == a["sha256"], "不在原始补件白名单")
+    require(type(a["size"]) is int and a["size"] > 0, "补件大小无效")
+    string(a["reason"], "reason")
+    rows = task.setdefault("expansions", [])
+    require(not any(row["path"] == path for row in rows), "该任务已取得此补件")
+    seal(path)
+    rows.append(a)
+
+
 def _op_begin(s, a, seal, *, replay, now, contract, checking_archives):
-    _check_op(s, a, "routes", "diagnosis test briefs activity", "research")
+    _check_op(s, a, "routes", "diagnosis test briefs activity" + (" differences" if contract >= 7 else ""), "research")
     max_rounds = s["config"]["max_rounds"]
     max_routes = s["config"]["max_routes"]
     require(not s["active"] and s["used"] < max_rounds, "本轮未结束或本批额度已满")
     routes = a["routes"]
-    allowed_sets = {frozenset(ROUTE_POOL[:k]) for k in range(1, max_routes + 1)}
+    if contract >= 7:
+        check_retry(s, a)
+    blocked = paused_routes(s) if contract >= 7 else set()
+    available = [r for r in ROUTE_POOL[:max_routes] if r not in blocked]
+    allowed_sets = {frozenset(available[:k]) for k in range(1, len(available) + 1)}
     require(
         isinstance(routes, dict) and frozenset(routes) in allowed_sets,
-        f"路线须为 A..{ROUTE_POOL[max_routes - 1]} 的非空前缀",
+        f"路线须为可用路线 {available} 的非空前缀",
     )
     briefs = {}
     if "briefs" in a:
@@ -634,6 +716,8 @@ def _op_begin(s, a, seal, *, replay, now, contract, checking_archives):
         require(q["round"] is None, f"{key} 已用一轮")
         q["round"] = rid
     active = {"id": rid, "topic": s["selection"]["topic"], "routes": routes, "steps": {}}
+    if a.get("differences"):
+        active["differences"] = a["differences"]
     if briefs:
         active["briefs"] = briefs
     if "activity" in a:
@@ -664,7 +748,7 @@ def _op_close_or_abort(s, a, seal, *, replay, now, contract, checking_archives):
             s,
             a,
             "file progress",
-            "failure_modes prover_directives verifier_directives replace_directives",
+            "failure_modes prover_directives verifier_directives replace_directives" + (" failures" if contract >= 7 else ""),
             "research",
         )
     else:
@@ -676,8 +760,12 @@ def _op_close_or_abort(s, a, seal, *, replay, now, contract, checking_archives):
         require(type(a["progress"]) is bool, "progress 须为布尔值")
         rep = a.get("replace_directives", False)
         require(type(rep) is bool, "replace_directives 须为布尔值")
-        if "failure_modes" in a:
-            modes = strings(a["failure_modes"], "failure_modes", 1)
+        if contract >= 7:
+            modes = close_failures(s, a, seal)
+        else:
+            modes = strings(a.get("failure_modes", []), "failure_modes")
+        if modes or "failure_modes" in a:
+            strings(modes, "failure_modes", 1)
             r["failure_modes"] = modes
             if contract >= 5:
                 fledger = s.setdefault("failure_ledger", {})
@@ -837,6 +925,42 @@ def _op_register(s, a, seal, *, replay, now, contract, checking_archives):
     register(s, a, seal, replay=replay, contract=contract)
 
 
+def _op_source_review(s, a, seal, *, contract, **kwargs):
+    from .sources import affected_claims, linked_sources
+    require(contract >= 6, "补读复核需要 contract 6")
+    _check_op(s, a, "source previous locator impact affected_claims report", phases="discover choose research paused")
+    source, previous = a["source"], a["previous"]
+    valid(s, [source], "S")
+    require((previous, source) in linked_sources(s), "全文与摘要未绑定")
+    string(a["locator"], "locator")
+    require(a["impact"] in ("no_change", "partial_overlap", "requires_revision", "covered", "uncertain"),
+            "未知补读结论")
+    affected = affected_claims(s, previous, source)
+    require(sorted(strings(a["affected_claims"], "affected_claims")) == affected, "受影响主张须完整列明")
+    report = a["report"]
+    reviewed(report, seal)
+    reviews = s.setdefault("source_reviews", {})
+    prior = reviews.get(source)
+    if prior:
+        old = set(prior["affected_claims"])
+        require(prior["impact"] == "uncertain" or (
+            prior["impact"] == "no_change" and set(affected) - old) or (
+            prior["impact"] not in ("no_change", "uncertain") and not old.intersection(affected)
+            and not affected_claims(s, previous) and (old or affected)),
+            "已有确定结论，须升版或撤回受影响主张")
+    excluded = claim_authors(s, affected) | evidence_authors(s, affected)
+    excluded.update(s["nodes"][key]["novelty"]["context"] for key in affected
+                    if "context" in s["nodes"][key]["novelty"])
+    history = s.setdefault("source_review_history", [])
+    excluded.update(r["report"]["context"] for r in history)
+    excluded.update(n["author"] for n in s["nodes"].values() if n.get("author"))
+    distinct([report], excluded)
+    require(report["file"] not in {n["file"] for n in s["nodes"].values() if "file" in n}
+            and all(report["file"] != r["report"]["file"] for r in reviews.values()), "补读报告须独立保存")
+    history.append(a)
+    reviews[source] = a
+
+
 def _op_rerun(s, a, seal, *, replay, now, contract, checking_archives):
     _check_op(s, a, "id result script_digest", phases="research writing review ready")
     key = identifier(a["id"], "X")
@@ -882,6 +1006,7 @@ def _op_withdraw(s, a, seal, *, replay, now, contract, checking_archives):
             or not research_gate(s, s["venue"]["claims"], contract)["allowed"]
         )
     ):
+        s.pop("revision_base", None)
         for key in ("venue", "outline", "approval", "preflight"):
             s.pop(key, None)
 
@@ -915,7 +1040,7 @@ def _op_deadline_update(s, a, seal, *, replay, now, contract, checking_archives)
     _check_op(s, a, "venue deadline source report date", phases="research writing review")
     current = s.get("venue")
     require(
-        current and current["version"] == a["venue"] and current["policy"]["kind"] != "internal",
+        current and current["version"] == a["venue"] and current["policy"]["kind"] not in ("internal", "target_draft"),
         "延期目标不匹配",
     )
     old = current["policy"]["deadline"]
@@ -952,7 +1077,19 @@ def _op_venue_lock(s, a, seal, *, replay, now, contract, checking_archives):
     require(gate["allowed"], "、".join(gate["blockers"]))
     require(all(k in s.get("significance", {}) for k in a["claims"]), "主张尚未独立评估价值")
     venue_policy(a["policy"], now)
-    if contract >= 4 and a["policy"]["kind"] != "internal":
+    if a["policy"]["kind"] == "target_draft":
+        if contract >= 8:
+            require(a["policy"]["rules"].get("ranking_version") == 2, "需新版贡献评估")
+            evidence = a["policy"]["rules"]["evidence"]
+            require(evidence.get("pages", 0) <= a["policy"]["pages"], "预计正文超过锁定页限")
+            empirical = evidence["empirical"]
+            if empirical in ("C", "AVX2", "hardware", "system"):
+                kinds = {"hardware"} if empirical == "hardware" else {"wall_clock", "hardware"}
+                require(any(k.startswith("X") and s["nodes"][k].get("experiment", {}).get("measurement") in kinds
+                            and s.get("reruns", {}).get(k, {}).get("ok")
+                            for k in _closure_deps(s, a["claims"])), "实测推荐缺少主张关联的已复跑测量")
+        require(a["policy"]["rules"]["evidence"].get("claims") == a["claims"], "贡献证据须绑定锁定主张")
+    if contract >= 4 and a["policy"]["kind"] not in ("internal", "target_draft"):
         submission_profile(a["policy"], a.get("profile"), now)
     if contract >= 4 and a["policy"]["kind"] == "internal":
         require(a["policy"].get("first_section", "Introduction") == "Introduction", "内部稿首节须为 Introduction")
@@ -969,7 +1106,7 @@ def _op_venue_lock(s, a, seal, *, replay, now, contract, checking_archives):
         if prior["template"] != a["template"]:
             changes["template"] = dict(before=prior["template"], after=a["template"])
         s.setdefault("policy_changes", {})[version] = dict(previous=prior["version"], changes=changes)
-    if contract >= 3 and (a["policy"]["kind"] != "internal" or "comparison" in a):
+    if contract >= 3 and (a["policy"]["kind"] not in ("internal", "target_draft") or "comparison" in a):
         require("comparison" in a, "缺少候选比较")
         decision = rank_venues(a["comparison"], now)
         if a["policy"]["kind"] == "internal":
@@ -1003,7 +1140,7 @@ def _op_outline(s, a, seal, *, replay, now, contract, checking_archives):
         seal(a[field])
     check_outline(a["sections"], venue, state=s if contract >= 3 else None)
     if contract >= 4:
-        if venue["policy"]["kind"] != "internal":
+        if venue["policy"]["kind"] not in ("internal", "target_draft"):
             require(venue.get("profile"), "旧目标须 retarget 后补齐政策")
         require(set(venue["claims"]) <= set(a["sections"][0]["claims"]), "引言遗漏贡献编号")
         require(len({a[f] for f in sealed_fields}) == len(sealed_fields), "大纲、范例分析和符号表须分开")
@@ -1059,7 +1196,8 @@ def _op_preflight(s, a, seal, *, replay, now, contract, checking_archives):
             s,
             a,
             "id source author pdf log mapping visual checked",
-            "editor edits supplementary_evidence title_page diagnostics policy_check public_links",
+            "editor edits supplementary_evidence title_page diagnostics policy_check public_links responses"
+            + (" visual_limit" if contract >= 9 else ""),
             "writing",
         )
     else:
@@ -1070,6 +1208,24 @@ def _op_preflight(s, a, seal, *, replay, now, contract, checking_archives):
             "supplementary_evidence title_page diagnostics edits policy_check public_links",
             "writing",
         )
+    if contract >= 9:
+        meta = a.get("diagnostics", {})
+        require(meta.get("visual_report") == a["visual"]["file"] and meta.get("visual_pdf") == a["pdf"],
+                "视觉报告与稿件不匹配")
+        pages = meta.get("checked_pages", [])
+        required = meta.get("visual_priority_pages", [])
+        require(re.fullmatch(r"[a-f0-9]{64}", meta.get("pdf_sha256", "")) and required
+                and all(type(n) is int and 1 <= n <= meta["pages"] for n in pages)
+                and {1, meta["pages"]} <= set(required) <= set(pages), "视觉检查记录无效")
+        require(a["visual"]["file"] not in a["checked"] + [a["mapping"]], "视觉报告须单独保存")
+        require(not any(n.get("preflight", {}).get("visual", {}).get("file") == a["visual"]["file"]
+                        for n in s["nodes"].values()), "新稿须提交新视觉报告")
+    if contract >= 8:
+        diagnostics = a.get("diagnostics", {})
+        require(diagnostics.get("template_audit") == 1 and isinstance(diagnostics.get("generated_files"), dict),
+                "缺模板或自动表格复核")
+    if contract >= 6:
+        require(a.get("diagnostics", {}).get("claim_trace_version") == 1, "缺主张双向审计")
     for dep in strings(a.get("supplementary_evidence", []), "supplementary_evidence"):
         valid(s, [dep], "X")
         require("experiment" in s["nodes"][dep], "补充实验缺复跑入口")
@@ -1081,6 +1237,7 @@ def _op_preflight(s, a, seal, *, replay, now, contract, checking_archives):
         title = string(a.get("title_page"), "title_page")
         require(title not in a["checked"] and title != a["mapping"], "标题页须独立保存")
         seal(title)
+    require(("editor" in a) == ("edits" in a), "editor 与 edits 须成对提供或同时省略")
     has_editor = "editor" in a or "edits" in a
     if contract >= 3 and (contract < 5 or has_editor):
         edits = string(a.get("edits"), "edits")
@@ -1090,7 +1247,7 @@ def _op_preflight(s, a, seal, *, replay, now, contract, checking_archives):
             "编辑者或记录不独立",
         )
         seal(edits)
-    if contract >= 3 and venue["policy"]["kind"] != "internal":
+    if contract >= 3 and venue["policy"]["kind"] not in ("internal", "target_draft"):
         review = a.get("policy_check")
         fields(review, "file date venue")
         require(review["venue"] == venue["version"] and review["date"] == now[:10], "请复核当日政策与锁定版本")
@@ -1104,6 +1261,9 @@ def _op_preflight(s, a, seal, *, replay, now, contract, checking_archives):
         seal(a[field])
     for path in a["checked"]:
         seal(path)
+    if "responses" in a:
+        require(s["revisions"] and string(a["responses"], "responses").endswith("/responses.md"), "修订须使用独立匿名 responses.md")
+        seal(a["responses"])
     s["preflight"] = a
 
 
@@ -1121,7 +1281,7 @@ def _op_manuscript(s, a, seal, *, replay, now, contract, checking_archives):
         if contract >= 3:
             if contract < 5:
                 require(pre.get("edits"), "旧预检须重新完成编辑检查")
-            if venue["policy"]["kind"] != "internal":
+            if venue["policy"]["kind"] not in ("internal", "target_draft"):
                 require(pre.get("policy_check", {}).get("date") == now[:10], "跨日冻结请重新预检")
         a = dict(a, preflight=pre, venue=venue["version"], outline=s["outline"]["version"])
         s.pop("preflight")
@@ -1145,6 +1305,9 @@ def _op_manuscript(s, a, seal, *, replay, now, contract, checking_archives):
             "仅当确定性技术差异为空时允许继承审稿结论",
         )
         prev_id = rdiff.get("previous_manuscript")
+        if contract >= 6:
+            require(prev_id == s.get("revision_base") and rdiff.get("category") in ("format_only", "prose_only")
+                    and rdiff.get("review_reasons") == [], "差量未经确认或版本不匹配")
         prev_node = s["nodes"].get(prev_id)
         require(prev_node and not prev_node.get("withdrawn"), "前版稿件无效，无法继承审稿")
         prev_eff = effective_reviews(prev_node)
@@ -1160,6 +1323,7 @@ def _op_manuscript(s, a, seal, *, replay, now, contract, checking_archives):
                 f"继承审稿 {role} 与前版已通过记录不符",
             )
     publish_node(s, key, s["writing"]["claims"] + extra, dict(a, reviews={}))
+    s.pop("revision_base", None)
     s.update(phase="review", manuscript=key)
 
 
@@ -1182,7 +1346,7 @@ def _op_review(s, a, seal, *, replay, now, contract, checking_archives):
     node = s["nodes"][a["id"]]
     reviews = node["reviews"]
     role = a["role"]
-    require(role in REFEREES and role not in reviews, "角色无效或已提交")
+    require(role in REFEREES and role not in reviews, "角色无效或已提交", "E_REVIEW_ROLE", field="role")
     require(type(a["cleared"]) is bool, "cleared 须为布尔值")
     reviewed(a["report"], seal)
     require(
@@ -1236,7 +1400,7 @@ def _op_finish(s, a, seal, *, replay, now, contract, checking_archives):
             receipt.get("ok") is True and set(receipt.get("sha256", {})) == {"internal", "anonymous"},
             "缺少实际解压检查",
         )
-    if contract >= 4 and not replay and venue["policy"]["kind"] != "internal":
+    if contract >= 4 and not replay and venue["policy"]["kind"] not in ("internal", "target_draft"):
         require(a.get("policy_date") == now[:10], "终审须当天复查政策")
         profile = venue.get("profile")
         require(profile, "旧外投目标须补齐新规则快照")
@@ -1265,7 +1429,8 @@ def _op_finish(s, a, seal, *, replay, now, contract, checking_archives):
         a = dict(
             a,
             human_review="pending",
-            eligibility="internal-only" if venue["policy"]["kind"] == "internal" else "pending-human-review",
+            eligibility="internal-only" if venue["policy"]["kind"] == "internal" else (
+                "target-draft-only" if venue["policy"]["kind"] == "target_draft" else "pending-human-review"),
         )
     require(a["id"] == s["manuscript"], "审计版本不符")
     node = s["nodes"][a["id"]]
@@ -1313,11 +1478,16 @@ def _op_revise(s, a, seal, *, replay, now, contract, checking_archives):
         )
     max_revisions = s["config"]["max_revisions"]
     require(s["revisions"] < max_revisions, f"{max_revisions} 次文字修订已用完，先暂停复盘或返回研究")
+    if contract >= 6:
+        s["revision_base"] = s["manuscript"]
     s.update(phase="writing", manuscript=None, revisions=s["revisions"] + 1)
 
 
 def _op_reopen(s, a, seal, *, replay, now, contract, checking_archives):
-    _check_op(s, a, "reason", phases="writing review ready")
+    _check_op(s, a, "reason", "keep_plan", "writing review ready")
+    require(type(a.get("keep_plan", False)) is bool, "keep_plan 须为布尔值")
+    if a.get("keep_plan"):
+        require(s.get("approval") and s.get("outline") and s.get("venue"), "没有已批准的计划")
     string(a["reason"], "reason")
     s.update(phase="research", writing=None, manuscript=None, final=None)
 
@@ -1356,6 +1526,8 @@ HANDLERS = {
     "issue": _op_issue,
     "resolve": _op_resolve,
     "task": _op_task,
+    "task_renew": renew,
+    "pack_expand": _op_pack_expand,
     "begin": _op_begin,
     "step": _op_step,
     "close": _op_close_or_abort,
@@ -1365,6 +1537,8 @@ HANDLERS = {
     "new-batch": _op_new_batch,
     "assertion": _op_assertion,
     "register": _op_register,
+    "source_review": _op_source_review,
+    "failure_review": review_failure,
     "rerun": _op_rerun,
     "withdraw": _op_withdraw,
     "retarget": _op_retarget,
@@ -1399,13 +1573,15 @@ def apply(s, a, seal, *, replay=False, now=None, contract=CURRENT_CONTRACT, chec
         venue = s.get("venue")
         require(venue, "先锁定投稿目标")
         venue_policy(venue["policy"], now)
-        if contract >= 4 and venue["policy"]["kind"] != "internal":
+        if contract >= 4 and venue["policy"]["kind"] not in ("internal", "target_draft"):
             require(venue.get("profile"), "外投目标须补齐政策后重新锁定")
         gate = research_gate(s, venue["claims"], contract)
         require(gate["allowed"], "、".join(gate["blockers"]))
     if not replay and op in ("reopen", "select", "retarget", "reselect"):
+        s.pop("revision_base", None)
         for key in ("venue", "outline", "approval", "preflight"):
-            s.pop(key, None)
+            if op != "reopen" or not a.get("keep_plan") or key == "preflight":
+                s.pop(key, None)
 
     handler = HANDLERS.get(op)
     require(handler is not None, f"未知操作 {op}")

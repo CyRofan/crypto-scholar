@@ -131,3 +131,30 @@ def cache(root, alias, version, source, licensed):
         with dest.open("xb") as stream:
             stream.write(data)
     return dict(ok=True, sha256=sha, version=version)
+
+def reading_queue(state):
+    from engine.sources import obligations
+    return [row for row in obligations(state) if row["stage"] != "impact_resolved"]
+
+
+def attachment(root, state, source, pdf):
+    from checks import digest, identifier
+    old = state["nodes"].get(identifier(source, "S"))
+    require(old and old.get("access_level") == "abstract_only" and not old.get("withdrawn"), "须指定有效摘要来源")
+    stem, version = source.split("@")
+    require(not any(k.startswith(stem+"@") and int(k.split("@")[1]) > int(version)
+                    for k in state["nodes"]), "已有更新来源")
+    key = f"{stem}@{int(version)+1}"
+    require(pdf.is_file() and not pdf.is_symlink() and pdf.suffix.lower() == ".pdf", "需要普通 PDF")
+    data = pdf.read_bytes()
+    require(data.startswith(b"%PDF-"), "PDF 文件头错误", "E_LIBRARY_PDF", field="pdf")
+    dest = root / "sources" / (key + ".pdf")
+    require(dest.parent.resolve() == dest.parent and not dest.is_symlink(), "来源目录或文件不能为链接")
+    if dest.exists():
+        require(dest.is_file() and dest.read_bytes() == data, "目标证据已存在且内容不同")
+    else:
+        with dest.open("xb") as stream:
+            stream.write(data)
+    event = dict(op="register", id=key, previous=source, deps=old["deps"], location=old["location"],
+                 kind=old.get("kind", "public"), file=dest.relative_to(root).as_posix(), access_level="full_pdf")
+    return event, digest(dest)

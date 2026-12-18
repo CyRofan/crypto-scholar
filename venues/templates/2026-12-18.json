@@ -1,0 +1,24 @@
+{
+  "llncs": {
+    "url": "https://link.springer.com/series/558/information-for-authors-and-editors",
+    "version": "2.25",
+    "bibliography": "splncs04",
+    "files": {
+      "llncs.cls": "04ec99046ad9867f6cd54ffd1ef8c47c767b327d1baec77536db0528cd492fa2",
+      "splncs04.bst": "f36c3a17e5304a692706359aafa9de709395a085e579eb47c027095aeaa35174"
+    }
+  },
+  "usenix-security": {
+    "url": "https://www.usenix.org/conferences/author-resources/paper-templates",
+    "version": "usenix2019_v3",
+    "bibliography": "plain",
+    "options": [
+      "letterpaper",
+      "twocolumn",
+      "10pt"
+    ],
+    "files": {
+      "usenix2019_v3.sty": "4ed9aa9d0c5daec54ce3b4188a4bf6d3bef3462c79ff65551d567511d3c45ff6"
+    }
+  }
+}

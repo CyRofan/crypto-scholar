@@ -161,7 +161,7 @@ def distinct(reports, excluded=()):
     contexts = [r["context"] for r in reports]
     require(
         len(contexts) == len(set(contexts)) and not set(contexts).intersection(excluded),
-        "审查者上下文重复或与作者重合",
+        "审查者上下文重复或与作者重合", "E_REVIEW_INDEPENDENCE", field="context",
     )
     require(len({r["file"] for r in reports}) == len(reports), "不同审查须使用独立报告文件")
 
@@ -180,9 +180,25 @@ def venue_policy(v, now):
         "需正整数页限和匿名要求",
     )
     strings(v["sections"], "sections")
-    require(v["kind"] in ("conference", "journal", "internal"), "投稿类型无效")
+    require(v["kind"] in ("conference", "journal", "external", "target_draft", "internal"), "投稿类型无效")
     if v["kind"] == "internal":
         string(v["rules"].get("fallback"), "fallback")
+        return
+    if v["kind"] == "target_draft":
+        require(v.get("page_scope", "all") in ("all", "body"), "页数口径不明")
+        require(v.get("first_section", "Introduction") == "Introduction", "目标草稿首节须为 Introduction")
+        from .venue_catalog import CATALOG
+        from .venue_scoring import catalog
+        version = v["rules"].get("ranking_version", 1)
+        require(version in (1, 2), "推荐版本无效")
+        target = (catalog() if version == 2 else CATALOG).get(v["identity"])
+        require(target and v["class"] == target["template"], "须锁定目录目标及对应模板", "E_VENUE_TEMPLATE", field="policy.class")
+        require(v["deadline"] == "next-cycle-tbd" and v["stage"] == "draft", "目标草稿须标记下一周期待核")
+        require(v["anonymous"] == target["anonymous"] and v["pages"] <= target["pages"], "匿名或页限不符")
+        require(v["sections"] and "Introduction" in v["sections"], "须指定目标章节")
+        strings(v["rules"].get("pending"), "pending", 1)
+        advice = advise_venue(v["rules"].get("evidence"), version)
+        require(v["identity"] in advice["candidates"], "目标与贡献推荐不匹配")
         return
     if "fee" in v:
         fields(v["fee"], "currency amount")
@@ -248,7 +264,7 @@ def rank_venues(data, now):
         seen.add(key)
         try:
             require(not only or only == key, "用户限定其他目标")
-            require(policy["kind"] != "internal", "内部报告不参加外投排序")
+            require(policy["kind"] not in ("internal", "target_draft"), "内部报告不参加外投排序")
             venue_policy(policy, now)
             fee = policy.get("fee")
             if budget is not None:
@@ -328,3 +344,43 @@ def submission_profile(policy, profile, now):
             "访问日期无效",
         )
     return profile
+
+def advise_venue(data, version=2):
+    """Rank by explicit evidence, without interpreting free text as verified results."""
+    from .venue_catalog import CATALOG
+    fields(data, "theory pareto empirical formal domain", "claims" if version == 1 else
+           "claims pages kind template anonymous audience policy_status weights formal_checked")
+    domain = data["domain"]
+    depth = data["theory"]
+    empirical = data["empirical"]
+    gain = data["pareto"]
+    require(depth in ("incremental", "tight", "lower_bound", "new_reduction", "framework"), "理论类型无效")
+    require(type(gain) in (int, float) and 0 <= gain <= 100, "Pareto 改进须为 0–100 百分比")
+    require(empirical in ("math", "dp", "C", "AVX2", "hardware", "system"), "实证类型无效")
+    require(data["formal"] in ("none", "Lean", "EasyCrypt", "ProVerif"), "形式验证类型无效")
+    choices = {"public-key": "PKC", "symmetric": "FSE/ToSC", "foundations": "CRYPTO",
+               "protocols": "ACNS", "implementation": "CT-RSA"}
+    require(domain in choices, "研究领域无效")
+    if version == 2:
+        from .venue_scoring import score_venues
+        require(type(data.get("formal_checked", False)) is bool, "形式验证状态无效")
+        return score_venues(data)
+    measured = empirical not in ("math", "dp")
+    score = (2 if depth != "incremental" else 0) + (gain >= 10) + (data["formal"] != "none") + measured
+    strong = score >= 3 or depth in ("lower_bound", "new_reduction", "framework")
+    primary = choices[domain]
+    if depth == "framework":
+        primary = "Journal of Cryptology"
+    elif domain == "implementation" and measured:
+        primary = "CCS" if empirical == "system" else "CHES/TCHES"
+    elif strong:
+        primary = "ASIACRYPT"
+    elif domain == "foundations":
+        primary = "Designs, Codes and Cryptography"
+    pool = {"public-key": ["PKC", "PQCrypto", "ASIACRYPT"], "symmetric": ["FSE/ToSC", "SAC", "EUROCRYPT"],
+            "implementation": ["IEEE TIFS", "CT-RSA", "ACNS"], "protocols": ["ACNS", "PKC", "CRYPTO"],
+            "foundations": ["Journal of Cryptology", "CRYPTO", "EUROCRYPT"]}[domain]
+    alternatives = [name for name in pool if name != primary][:2]
+    return dict(ok=True, grade="旗舰候选" if strong else "专题贡献", primary=primary,
+                alternatives=alternatives, basis=data, candidates={k: CATALOG[k] for k in [primary]+alternatives},
+                gaps=["核实原创性、归约紧致性和同口径优势"] + ([] if measured else ["缺少 C/AVX2 或硬件墙钟实测"]))

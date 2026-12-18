@@ -1,0 +1,12 @@
+{
+  "venue": "USENIX Security",
+  "edition": "2025",
+  "checked_at": "2026-12-18",
+  "status": "historical",
+  "official_url": "https://www.usenix.org/conference/usenixsecurity25/submission-policies-and-instructions",
+  "template_class": "article",
+  "page_limit": 13,
+  "page_scope": "body",
+  "anonymous": true,
+  "notes": "首次投稿。伦理及开放科学另有一页，参考文献与附录另计。"
+}

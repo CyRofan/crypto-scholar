@@ -376,11 +376,27 @@ def valid_tolerance(value):
     )
 
 
-def compare_output(actual, expected, tolerance):
+def compare_output(actual, expected, tolerance, mode=None):
     """Compare corresponding decimal fields as exact rationals, never floats."""
     require(valid_tolerance(tolerance), "容差无效")
     if tolerance == 0:
         return dict(match=actual == expected, mode="bytes")
+    if mode == "kv_numeric":
+        def metrics(data):
+            values = {}
+            for token in data.split():
+                key, sep, value = token.partition(b"=")
+                if not sep or key in values or not re.fullmatch(rb"[A-Za-z_][\w.-]*", key):
+                    return {}
+                values[key] = value
+            return values
+
+        x, y = metrics(actual), metrics(expected)
+        if not x or x.keys() != y.keys():
+            return dict(match=False, reason="指标重复、缺失或格式错误")
+        failed = [k.decode() for k in sorted(x) if not compare_output(x[k], y[k], tolerance)["match"]]
+        return dict(mode=mode, match=not failed, failed=failed)
+    require(mode is None, "未知比对模式")
     left, right = actual.split(), expected.split()
     if not left or len(left) != len(right):
         return dict(match=False, reason="数值数量不符")

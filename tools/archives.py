@@ -1,6 +1,7 @@
 """Delivery archive manifests, reproducible experiment reruns, bundle verification, and library impact."""
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 import re
 import shutil
 import subprocess
@@ -43,12 +44,17 @@ def manifests(state, action, files):
     names = [archive_name("anonymous", p, node["pdf"]) for p in public]
     require(len({p.casefold() for p in names}) == len(public), "匿名文件名冲突")
     internal = set(pre["checked"]) | {pre["mapping"], pre["visual"]["file"]}
+    if pre.get("responses"):
+        internal.add(pre["responses"])
     if pre.get("edits"):
         internal.add(pre["edits"])
     if pre.get("policy_check"):
         internal.add(pre["policy_check"]["file"])
     if pre.get("title_page"):
         internal.add(pre["title_page"])
+    for source, review in state.get("source_reviews", {}).items():
+        if review["impact"] == "no_change" and set(review["affected_claims"]).intersection(state["writing"]["claims"]):
+            internal.update([state["nodes"][source]["file"], review["report"]["file"]])
     internal.update(action[k] for k in ("disclosure", "policy_review", "summary", "responses"))
     internal.update(r["report"]["file"] for r in effective_reviews(node).values())
     internal.update([state["venue"]["report"]["file"], state["approval"]["report"]["file"]])
@@ -70,6 +76,8 @@ def manifests(state, action, files):
             exp = item.get("experiment")
             require(exp, f"{dep} 缺少可复跑实验")
             internal.update(item["raw"])
+            if "baseline_config" in exp:
+                internal.add(exp["baseline_config"])
             internal.update(exp[k] for k in ("script", "input", "output"))
     return {
         kind: {p: files[p] for p in sorted(paths)}
@@ -84,6 +92,13 @@ def run_experiment(root, files, key, exp, approved, restricted=False):
         require(digest(script) == approved == files[exp["script"]], "未授权此脚本摘要")
         data = (root / exp["input"]).read_bytes()
         require(hashlib.sha256(data).hexdigest() == files[exp["input"]], "实验输入变化")
+        from crypto_checks.experiment_audit import SAMPLED, audit_experiment, compare_samples
+        expected_data = (root / exp["output"]).read_bytes()
+        require(hashlib.sha256(expected_data).hexdigest() == files[exp["output"]], "实验参考输出变化")
+        if "measurement" in exp:
+            config = exp["baseline_config"]
+            require(config in files and evidence(root, config) == files[config], "基线配置未冻结或变化")
+            names = list(audit_experiment(root, exp)["aggregates"])
         command = restricted_python(script, root) if restricted else [sys.executable, "-I", str(script)]
         try:
             result = subprocess.run(
@@ -93,7 +108,10 @@ def run_experiment(root, files, key, exp, approved, restricted=False):
             raise ValueError("复跑超时") from exc
         actual = hashlib.sha256(result.stdout).hexdigest()
         expected = files[exp["output"]]
-        comparison = compare_output(result.stdout, (root / exp["output"]).read_bytes(), exp["tolerance"])
+        if exp.get("measurement") in SAMPLED:
+            comparison = compare_samples(result.stdout, expected_data, exp, names)
+        else:
+            comparison = compare_output(result.stdout, expected_data, exp["tolerance"], exp.get("mode"))
         return dict(
             ok=result.returncode == 0 and comparison["match"],
             comparison=comparison,
@@ -116,11 +134,23 @@ def reproduce(base, name, key, approved, restricted=False):
         return run_experiment(root, files, key, node["experiment"], approved, restricted)
 
 
+def rerun_all(root, files, experiments):
+    def run(key):
+        exp = experiments[key]
+        return run_experiment(root, files, key, exp, files[exp["script"]])
+
+    if len(experiments) < 2:
+        return [run(k) for k in experiments]
+    with ThreadPoolExecutor(max_workers=min(4, len(experiments))) as pool:
+        return list(pool.map(run, sorted(experiments)))
+
+
 def build_archives(root, state, files, experiments, output):
     reruns = []
     snapshot = state["final"].get("archive_check", {}).get("snapshot")
     if snapshot is None:
         snapshot = dict(
+            mapping=state["nodes"][state["manuscript"]]["preflight"]["mapping"],
             runtime=dict(
                 python=sys.version.split()[0],
                 platform=sys.platform,
@@ -139,6 +169,7 @@ def build_archives(root, state, files, experiments, output):
                     encode(
                         dict(
                             files=manifest,
+                            **({"mapping": snapshot["mapping"]} if "mapping" in snapshot else {}),
                             experiments=experiments,
                             manuscript=state["manuscript"],
                             venue_version=state["venue"]["version"],
@@ -182,8 +213,7 @@ def build_archives(root, state, files, experiments, output):
                 p = archive_name(kind, rel, main)
                 require(digest(Path(folder) / p) == expected, "解压摘要错误")
             if kind == "internal":
-                for key, exp in experiments.items():
-                    reruns.append(run_experiment(Path(folder), files, key, exp, files[exp["script"]]))
+                reruns.extend(rerun_all(Path(folder), files, experiments))
     return dict(
         ok=all(r["ok"] for r in reruns),
         reruns=reruns,
@@ -203,7 +233,7 @@ def package(base, name, output, approved=()):
             "尚未通过新版终审",
         )
         venue_policy(state["venue"]["policy"], stamp())
-        if state["venue"]["policy"]["kind"] != "internal":
+        if state["venue"]["policy"]["kind"] not in ("internal", "target_draft"):
             require(policy_current(state, stamp()), "交付跨日，须重新复核政策")
         experiments = {
             k: state["nodes"][k]["experiment"]
@@ -241,7 +271,7 @@ def verify_bundle(folder, expected, approved=()):
         path = folder / (kind + ".zip")
         require(
             path.is_file() and not path.is_symlink() and digest(path) == expected[kind],
-            f"{kind} 与独立终审摘要不符",
+            f"{kind} 与独立终审摘要不符", "E_ARCHIVE_DIGEST", field=kind, recoverable=False,
         )
         with zipfile.ZipFile(path) as archive, tempfile.TemporaryDirectory() as tmp:
             names = archive.namelist()
@@ -261,7 +291,7 @@ def verify_bundle(folder, expected, approved=()):
             archive.extractall(root)
             if kind == "anonymous":
                 require("paper.pdf" in names and "delivery.json" not in names, "匿名包结构错误")
-                evidence(root, "paper.pdf")
+                anonymous_sha = evidence(root, "paper.pdf")
                 continue
             delivery = parse((root / "delivery.json").read_text())
             files = delivery["files"]
@@ -270,11 +300,39 @@ def verify_bundle(folder, expected, approved=()):
                 require(evidence(root, name) == sha, "归档证据不符")
             for cid in delivery["claims"]:
                 require(cid in delivery["evidence_graph"], "缺主张证据")
+            if "mapping" in delivery:
+                require(delivery["mapping"] in files, "缺主张映射")
+                rows = parse((root / delivery["mapping"]).read_text(encoding="utf8"))
+                require(all(row["node"] in delivery["experiments"] for row in rows
+                            if row["node"].startswith("X")), "映射实验漏验")
+            diagnostics = delivery.get("diagnostics") or {}
+            if "visual_report" in diagnostics:
+                from crypto_checks.visual_pages import report_pages
+                report = diagnostics["visual_report"]
+                require(report in files and files.get(diagnostics["visual_pdf"]) == anonymous_sha
+                        == diagnostics["pdf_sha256"], "交付 PDF 与视觉复核不符")
+                pages = report_pages((root / report).read_text(encoding="utf-8-sig"), anonymous_sha,
+                                     diagnostics["visual_priority_pages"], diagnostics["pages"])
+                require(pages == diagnostics["checked_pages"], "归档视觉复核页不符")
+            generated = diagnostics.get("generated_files")
+            if generated:
+                from crypto_checks.table_generation import render
+                require("mapping" in delivery, "自动表格缺少主张映射")
+                for exp in delivery["experiments"].values():
+                    if "measurement" in exp:
+                        require(exp["baseline_config"] in files and exp["output"] in files, "自动表格缺少冻结数据")
+                state = dict(nodes={key: dict(experiment=exp) for key, exp in delivery["experiments"].items()},
+                             reruns=delivery["reruns"])
+                rendered, _ = render(root, state, rows)
+                require({Path(k).name for k in generated} == set(rendered), "自动表格文件清单不符")
+                for path, sha in generated.items():
+                    require(files.get(path) == sha == hashlib.sha256(rendered[Path(path).name]).hexdigest(),
+                            f"自动表格与冻结数据不符 {path}")
             for key, exp in delivery["experiments"].items():
                 require(all(exp[k] in files for k in ("script", "input", "output")), "缺实验输入")
                 sha = files[exp["script"]]
                 require(sha in approved, "复跑须独立授权脚本摘要")
-                reruns.append(run_experiment(root, files, key, exp, sha))
+            reruns.extend(rerun_all(root, files, delivery["experiments"]))
     return dict(ok=all(r["ok"] for r in reruns), reruns=reruns, sha256=expected)
 
 

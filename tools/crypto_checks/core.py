@@ -76,8 +76,11 @@ def unique(pairs):
     return obj
 
 
-def require(ok, message):
+def require(ok, message, code=None, **details):
     if not ok:
+        if code:
+            from workflow_errors import WorkflowError
+            raise WorkflowError(message, code, **details)
         raise ValueError(message)
 
 
@@ -93,7 +96,8 @@ def fields(obj, required, optional=""):
     require(isinstance(obj, dict), "需要 JSON 对象")
     missing = set(required.split()) - obj.keys()
     extra = obj.keys() - set((required + " " + optional).split())
-    require(not missing and not extra, f"缺字段 {sorted(missing)}，多余字段 {sorted(extra)}")
+    require(not missing and not extra, f"缺字段 {sorted(missing)}，多余字段 {sorted(extra)}",
+            "E_INPUT_FIELDS", field=next(iter(sorted(missing or extra)), None), expected=required)
 
 
 def identifier(value, kinds):
@@ -234,7 +238,7 @@ def evidence(root, name):
     file = root / path
     require(
         file.resolve() == file and file.is_file() and file.stat().st_size,
-        f"缺少非空普通证据文件或包含链接 {name}",
+        f"缺少非空普通证据文件或包含链接 {name}", "E_EVIDENCE_MISSING", field="file", received=name,
     )
     if file.suffix.lower() == ".pdf":
         with file.open("rb") as stream:
