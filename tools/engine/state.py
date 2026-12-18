@@ -16,7 +16,7 @@ from checks import (
     strings,
 )
 
-CURRENT_CONTRACT = 11
+CURRENT_CONTRACT = 12
 MAX_DIRECTIVES = 8
 
 PHASE = {

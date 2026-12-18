@@ -67,6 +67,8 @@ cd crypto-scholar
 
 若列表为空，先确认仓库位置和项目目录。研究记录默认保存在本机的 `runs/`，换机时请按[恢复步骤](docs/project-state.md#恢复次序)交接。
 
+核对检查点后，可用 `python3 -B tools/harness.py plan demo --compact` 查看精简计划。查看证明依赖和角色用量见[证明图与成本](docs/state-tools.md#contract-12-证明图与成本)。[影子调度](docs/research-rounds.md#影子调度)仅提供对照建议。
+
 ## 多 Agent 协作
 
 协调器按[轮次协议](docs/research-rounds.md)派发隔离任务。研究者核对原始证据，审稿人独立判断，协调器负责写入与恢复。中断后先检查已有回执，再按[恢复步骤](docs/project-state.md#恢复次序)补齐缺失任务。
@@ -75,8 +77,7 @@ cd crypto-scholar
 
 ## 文档导航
 
-- **维护与验收**：[工作区交接](docs/status.md) · [基准测试](tests/benchmarks/README.md) · [合成评测](evaluations/README.md) · [模板来源](venues/README.md)
-
+- **维护与验收**：[工作区交接](docs/status.md) · [模板来源](venues/README.md)
 - **协议与架构**：[文档索引](docs/README.md) · [总体架构](docs/architecture.md) · [客户端设置](docs/agent-setup.md) · [状态与验证工具](docs/state-tools.md)
 - **技能与提示词**：[crypto-scholar（主流程）](.agents/skills/crypto-scholar/SKILL.md) · [crypto-verify（只读复核）](.agents/skills/crypto-verify/SKILL.md) · [协调器提示词](prompts/orchestrator.md)
 - **写作与交付**：[论文模板](templates/README.md) · [投稿规范](docs/publication.md) · [导出与验包](docs/state-tools.md#终审导出与独立验包)

@@ -1,4 +1,4 @@
-"""Table-driven replayable state transitions supporting contract 1–11 (fail-fast, crypto contracts, incremental revise)."""
+"""Table-driven replayable state transitions supporting contracts 1–12."""
 
 import re
 from datetime import datetime
@@ -882,6 +882,26 @@ def _op_subgoal(s, a, seal, *, replay, now, contract, checking_archives):
             )
             goal["replacement"] = other
         check_cycles(dict(s["subgoals"], **{gid: goal}))
+        if contract >= 12:
+            from crypto_checks.proof_graph import revise_goal
+            if status == "verified":
+                pending = list(goal_inputs(goal))
+                seen = set()
+                while pending:
+                    dep = pending.pop()
+                    if dep in seen:
+                        continue
+                    seen.add(dep)
+                    if not dep.startswith("G"):
+                        valid(s, [dep], "SLXCD")
+                        continue
+                    parent = s["subgoals"][dep]
+                    if parent["status"] != "superseded" or not parent.get("replacement"):
+                        require(parent["status"] == "verified" and parent.get("locator"),
+                                f"先验证上游子目标 {dep}")
+                        valid(s, [parent["evidence"]], "SLCX")
+                    pending.extend(goal_inputs(parent))
+            revise_goal(s["subgoals"], gid, goal)
     s["subgoals"][gid] = goal
 
 

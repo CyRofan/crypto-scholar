@@ -16,8 +16,8 @@
 - [客户端与技能](docs/agent-setup.md) · [协调器](prompts/orchestrator.md) · [轮次与调度](docs/research-rounds.md)
 - [领域画像](docs/domain-profiles.md) · [查新](docs/novelty-review.md) · [证明验证](docs/cryptography-verification.md)
 - [项目状态](docs/project-state.md) · [工具手册](docs/state-tools.md) · [投稿规范](docs/publication.md)
-- [维护交接与验证边界](docs/status.md) · [合成评测](evaluations/README.md) · [运行基准](tests/benchmarks/README.md)
-- [CLI 入口](tools/harness.py) · [工作流引擎](tools/engine/__init__.py)（[兼容入口](tools/workflow.py)） · [确定性检查](tools/crypto_checks/__init__.py)（[兼容入口](tools/checks.py)） · [日志](tools/storage.py) · [归档](tools/archives.py) · [文献库](tools/library.py) · [预检](tools/publication.py) · [单元测试](tests/)
+- [维护交接与验证边界](docs/status.md)
+- [CLI 入口](tools/harness.py) · [工作流引擎](tools/engine/__init__.py)（[兼容入口](tools/workflow.py)） · [确定性检查](tools/crypto_checks/__init__.py)（[兼容入口](tools/checks.py)） · [日志](tools/storage.py) · [归档](tools/archives.py) · [文献库](tools/library.py) · [预检](tools/publication.py)
 
 ## 修改约定
 
@@ -32,11 +32,12 @@
 
 ## 维护检查
 
+测试、基准、评测题库、答案及运行记录仅保存在本地的 `tests/` 和 `evaluations/`，禁止提交或推送。具备本地测试套件时运行 `python3 -B -m unittest discover -s tests -v`。全新克隆不含这些目录，缺少套件时明确说明未跑的检查。
+
 在仓库根目录检查命令入口、技能链接与相关工作流。使用临时目录验证改动，保留旧记录的回放能力。涉及编译或交付时按[环境预检](docs/agent-setup.md#环境预检)检查依赖。调度用量和独立科研质量分开报告。
 
 ```sh
 python3 -B tools/harness.py --help
-python3 -B -m unittest discover -s tests -v
 git diff --check
 git diff --cached --check
 git status --short

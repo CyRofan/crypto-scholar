@@ -25,7 +25,7 @@ from engine import (
 JOURNAL = ".harness.json"
 VIEW = "STATE.md"
 FORMAT = 1
-SUPPORTED_CONTRACTS = tuple(range(1, 12))
+SUPPORTED_CONTRACTS = tuple(range(1, 13))
 REFERENCE_TYPES = {".pdf", ".md", ".txt", ".tex", ".bib", ".docx", ".html", ".htm", ".epub", ".rtf"}
 
 

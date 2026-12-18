@@ -598,4 +598,7 @@ def build_plan(s, now=None):
                 for v in live.values()
             )
         ]
+    if plan["stage"] == "plan_next_round" and not live and plan["budget"]["remaining"] > 0:
+        from .shadow import advice
+        plan["shadow"] = advice(s, plan)
     return plan

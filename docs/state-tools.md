@@ -2,7 +2,27 @@
 
 两个 Skill 共用这套本地工具。日常使用可直接在[宿主 Agent](agent-setup.md)中下达任务。本文供协调器和维护者在仓库根目录操作，命令示例使用 POSIX shell。
 
-**当前写入 contract 11，兼容历史 contract 1–10。** 直接跳到[任务恢复与预演](#contract-11-任务恢复与事件预演)、[补件与缓存](#contract-10-缓存与任务补件)、[研究质检](#contract-7-研究质检)、[投稿与表格](#contract-8-投稿与表格)、[视觉检查](#contract-9-篇章与视觉检查)或[主张映射与补读](#contract-6-审计与补读)。版本标题标注功能引入时间，后续规则叠加生效。
+**当前写入 contract 12，兼容历史 contract 1–11。** 直接跳到[证明图与成本](#contract-12-证明图与成本)、[任务恢复与预演](#contract-11-任务恢复与事件预演)、[补件与缓存](#contract-10-缓存与任务补件)、[研究质检](#contract-7-研究质检)、[投稿与表格](#contract-8-投稿与表格)、[视觉检查](#contract-9-篇章与视觉检查)或[主张映射与补读](#contract-6-审计与补读)。版本标题标注功能引入时间，后续规则叠加生效。
+
+## Contract 12 证明图与成本
+
+长会话可用 `plan demo --compact`。该视图省略 reported_usage 与 shadow.history，保留任务、预算、门禁、恢复和影子建议，并在生成的 pack_cmd 中加入 --compact。需要复盘时重新运行普通 plan。cost-report.by_role 给出各角色派发数、每次派发平均输入和总 Token、缓存量及用量覆盖率。每项均独立判断是否完整，未报告缓存不按零处理。总输入已包含其中的缓存部分。
+
+先按[检查步骤](#先检查再写入)核对 `verify`、`status`、`plan`。下列只读示例使用默认的 `runs/demo/`，请换成实际项目名。查看整个证明图时省略 `--id`，追踪多个节点时可重复传入。
+
+```sh
+python3 -B tools/harness.py plan demo --compact
+python3 -B tools/harness.py proof-graph demo --id G01
+python3 -B tools/harness.py cost-report demo
+```
+
+proof-graph 的 edges 从结论指向前提，order 先列前提。affected 沿反向依赖追踪种子及下游。节点来自登记证据和显式子目标，每个需独立追踪的证明步骤各登记一个 G。用 depends_on 表达逻辑依赖，parent 仅表示层级。pending 是缺验证或缺定位的目标，blocked 还包括已撤回、缺失、成环及其下游。assumptions 单列契约、适用范围和版本变化。verified_goals 只表示登记状态和依赖结构有效，仍须核对独立复核、主张覆盖与 research_gate。
+
+从 contract 12 开始，提交 verified 前须按依赖顺序完成上游验证，包括替代链。改变上游状态、证据、定位、验证类别、替代项或前提集合时，依赖它的已验证目标重开，记录 reopened_by。只改 note 不影响验证。历史事件不追溯重写。对旧记录先读图，发现遗漏时通过新事件重新核实。实际撤回仍用 withdraw，预估影响可用 proof-graph 或 repair-scope。
+
+cost-report 与 metrics.efficiency 共用口径。仅计可识别为已派发的任务，重试和复核可能重叠。receipt_coverage 统计回执，token_coverage 统计有 tokens 或同时有 input_tokens、output_tokens 的任务。优先使用 tokens，缓存和推理用量不重复累加。reported_tokens 是已知小计，缺报时 total_tokens 和单位成本为 null。单位成本用项目累计用量除以当前有效目标数或当前课题未撤回登记主张数，跨选题时含旧成本。没有结果时不做除法。
+
+duplicate_rate 按文件内容摘要计重复字节，expansion_rate 按领过补件的任务数计算。pack --compact 在校验后省去可由 inputs 键恢复的 allowed_files 和可由 ledger_cards 的 S/L/X 编号恢复的 available_nodes。白名单、摘要与补件权限不变，pack_bytes 仍计规范包。timing 从派发到返回或关闭计算已结束区间，busy_seconds 合并重叠，span_seconds 含空档，longest_task_seconds 表示最长单任务。时间来自事件登记，缺少依赖时间戳时不能推断真实执行关键路径。
 
 ## 先检查，再写入
 
@@ -324,7 +344,7 @@ register L/C 可在 crypto_contract 同级登记 applicability。下列五项需
 2. baseline_config 指向项目内 JSON 文件。baseline 和 candidate 是两个配置对象，ablations 为有序的中间配置数组。每个配置含唯一 name、controls 和 parameters。controls 必须相同并与协议的 measurement、metric、unit、environment、repetitions、warmup 一致。参数键集一致，相邻配置恰好改变一项。检查代码与配置是否一致仍由独立人员完成。
 3. 每行一个预热后样本，包含全部配置的 name=十进制值，以空白分隔。deterministic 和 simulation 用一行、identity 聚合、整数 0 字节比对或 kv_numeric 逐键容差。不能把计数或模拟输出标成实测时间。
 4. statistical、wall_clock、hardware 使用 3–100000 行，mean 或 median，tolerance 用十进制字符串，按每个配置的聚合值比较绝对误差。墙钟单位限 ns、us、µs、μs、ms、s。脚本在一次授权执行中生成全部样本。样本数下限只用于防止单次输出，统计充分性、误差分布、硬件负载和环境真实性须另行判断。
-5. X 的论文映射附 measurement，metric、unit 须匹配协议，baseline 取基线名，source_field 取已冻结输出中的配置名。比较协议和配置随内部包交付。可执行夹具见 [test_m7.py](../tests/test_m7.py)。
+5. X 的论文映射附 measurement，metric、unit 须匹配协议，baseline 取基线名，source_field 取已冻结输出中的配置名。比较协议和配置随内部包交付。
 
 ### 重复失败与恢复
 
@@ -359,7 +379,6 @@ python -B tools/harness.py --root <目录> generate-tables <项目> --mapping pa
 - 建议编译时启用 -synctex=1。先运行 preflight-manuscript，保留 pdf_sha256、visual_priority_pages、visual_reasons、coverage 和 unlocated。优先依据 .synctex.gz 定位物理页，缺失时参考 .aux 标签及 .log 溢出记录。无法可靠定位的风险项触发全检。--visual-limit 默认 6，只限制补充页，不能截断必检页。自定义时 preflight 事件填写同值 visual_limit。
 - 将该版 PDF 及页码清单交给独立 visual-reviewer。报告起始两行分别写 PDF-SHA256: 后接实际 PDF 的 64 位小写摘要，以及 Pages: 后接逗号分隔的实查物理页码（从 1 开始）。随后逐页写结果与异常。页码须唯一、在范围内且覆盖清单，可多查邻页。每版独立保存，报告不得进入匿名包。
 - 提交时工具重新计算摘要和必检页，冻结页码及报告。coverage 描述计划，visual_coverage 描述报告声明的覆盖。后续验包用冻结元数据，无需保存含本机路径的 SyncTeX。工具核查声明一致性，独立审查者仍须实际读图。
-- 运行 python -B -m unittest discover -s tests/integration -v 检查真实编译。使用临时目录、合成英文稿、article、amsmath、BibTeX、pdfLaTeX、Poppler。缺依赖或 MiKTeX 配置不可用会明确跳过，不能计作实测通过。
 
 ## Contract 10 缓存与任务补件
 
@@ -376,7 +395,6 @@ python -B tools/harness.py --root <目录> pack-expand <项目> --task <任务�
 ~~~
 3. --output 指向项目外已有目录，不覆盖文件。省略时返回 content 和 encoding，二进制采用 base64。请勿将编码串用作模型上下文。每项只领取一次，成功后按返回的 rev 继续。过期任务失效后重派，禁止绕过白名单。旧任务没有冻结补件清单时须按原包执行或重新派发。
 4. 任务回执可分别报告 input_tokens 与 output_tokens。metrics 的 reported_usage 记录活动分组，pack_bytes 为任务包 JSON 字节数，planned_input_bytes 统计初始文件，expanded_input_bytes 统计已领取文件。total_input_bytes 等于 unique_input_bytes 加 repeated_input_bytes，后两项按整个项目任务顺序以内容摘要去重。历史记录缺少逐路径计量时沿用原记录。counts 统计日志中的 reopen、单独 rerun 和终审复跑，独立外部验包不写日志。
-5. 使用 python -B tests/benchmarks/run.py --repetitions 5 运行[固定夹具基准](../tests/benchmarks/README.md)。
 
 ## Contract 11 任务恢复与事件预演
 

@@ -12,3 +12,7 @@ __pycache__/
 .coverage
 /library/
 .harness-cache/
+
+# Local-only tests, benchmarks and evaluation records
+/tests/
+/evaluations/

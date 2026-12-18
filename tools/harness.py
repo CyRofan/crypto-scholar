@@ -518,6 +518,8 @@ def _execute(base, name, command, at, actions, with_plan, references, approved, 
             result["state"] = s
         if command == "metrics":
             result["state"] = s
+            result["task_events"] = [(r["time"], r["action"]["task_id"], r["action"]["status"])
+                                     for r in j["events"] if r["action"]["op"] == "task"]
             result["counts"] = dict(
                 reopen_count=sum(r["action"]["op"] == "reopen" for r in j["events"]),
                 rerun_count=sum(r["action"]["op"] == "rerun" for r in j["events"]),
@@ -662,6 +664,21 @@ def pack(
                 dest.chmod(0o400)
             packet["output"] = str(output)
         return packet
+
+
+def compact_packet(packet):
+    """Drop redundant lists only after validating the full authorization and digest."""
+    if not packet.get("ok"):
+        return packet
+    context = dict(packet["context"])
+    result = dict(packet, context=context)
+    if result["allowed_files"] == list(result["inputs"]):
+        del result["allowed_files"]
+    if "available_nodes" in context and "ledger_cards" in context:
+        ids = [c["id"] for c in context["ledger_cards"] if c["id"][0] in "SLX"]
+        if ids == context["available_nodes"]:
+            del context["available_nodes"]
+    return result
 
 
 def task_packet(root, s, files, *, memo=None, **request):
@@ -878,7 +895,7 @@ def _build_parser(validators):
     all_cmds = (
         "venue-list", "venue-show", "venue-check", "template-check",
         "verify-bundle",
-        "metrics", "tasks", "recover", "retry-plan",
+        "metrics", "cost-report", "proof-graph", "tasks", "recover", "retry-plan",
         "library-show",
         "library-cache",
         "library-impact",
@@ -927,6 +944,10 @@ def _build_parser(validators):
         if cmd == "library-attach":
             p.add_argument("--source", required=True)
             p.add_argument("--pdf", type=Path, required=True)
+        if cmd == "proof-graph":
+            p.add_argument("--id", action="append", default=[])
+        if cmd == "plan":
+            p.add_argument("--compact", action="store_true")
         if cmd == "repair-scope":
             p.add_argument("--id", action="append", required=True)
         elif cmd == "library-impact":
@@ -978,6 +999,7 @@ def _build_parser(validators):
             p.add_argument("--target")
             p.add_argument("--referee-role")
             p.add_argument("--all-roles", action="store_true")
+            p.add_argument("--compact", action="store_true")
         elif cmd == "formal":
             p.add_argument("--project", dest="project_name")
             p.add_argument("--file", dest="files", action="append", required=True)
@@ -1158,10 +1180,17 @@ def run_command(args, validators):
             return publication.trace_claims(root, state, node["preflight"], [k for k in node["deps"] if k.startswith("C")])
     if cmd in ("tasks", "recover", "retry-plan"):
         return task_report(base, args.name, cmd, getattr(args, "at", None))
-    if cmd == "metrics":
+    if cmd in ("metrics", "proof-graph", "cost-report"):
         status = execute(base, args.name, "metrics")
         require(status["ok"], "项目证据或视图不一致")
         state = status["state"]
+        if cmd == "proof-graph":
+            from crypto_checks.proof_graph import proof_graph
+            return dict(rev=status["rev"], **proof_graph(state, args.id))
+        from engine.efficiency import cost_report
+        costs = cost_report(state, status["task_events"])
+        if cmd == "cost-report":
+            return dict(rev=status["rev"], **costs)
         reports = [node for key, node in state["nodes"].items() if key.startswith("M")]
         ledger = state.get("assertions", {})
         usage = task_usage(state)
@@ -1170,6 +1199,7 @@ def run_command(args, validators):
             ok=True,
             rev=status["rev"],
             reported_usage=usage or None,
+            efficiency=costs,
             counts=status["counts"],
             reported_input_tokens=sum(g["input_tokens"] or 0 for g in usage.values())
                 if any(g["input_tokens_reported"] for g in usage.values()) else None,
@@ -1264,9 +1294,17 @@ def run_command(args, validators):
         dest.chmod(0o400)
         return dict(result, output=str(dest))
     if cmd == "plan":
-        return plan(base, args.name)
+        result = plan(base, args.name)
+        if args.compact and result.get("ok"):
+            result.pop("reported_usage", None)
+            if "shadow" in result:
+                result["shadow"].pop("history", None)
+            for task in result.get("tasks", []):
+                if task.get("pack_cmd"):
+                    task["pack_cmd"] += " --compact"
+        return result
     if cmd == "pack":
-        return pack(
+        result = pack(
             base,
             args.name,
             args.role,
@@ -1278,6 +1316,12 @@ def run_command(args, validators):
             premises=args.premise,
             output=args.output,
         )
+        if args.compact and result.get("ok"):
+            if args.all_roles:
+                result["packets"] = {r: compact_packet(p) for r, p in result["packets"].items()}
+            else:
+                result = compact_packet(result)
+        return result
     if cmd == "formal":
         scan_root = project(base, args.project_name) if args.project_name else Path.cwd()
         return audit_formal_files(scan_root, args.files)
